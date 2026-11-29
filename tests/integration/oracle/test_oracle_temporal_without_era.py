@@ -79,12 +79,12 @@ PROBED = {
 }
 """
 The cases that call the graph's temporal arithmetic function, which dropping the era functions leaves invalid
-(ORA-06575): held until a statement is compiled to call it only where the session may (drivine-python#510).
+(ORA-06575): held until a statement is compiled to call it only where the session may (drivine-python#602).
 """
 
 
 PROBED_STEPS = {"A nanosecond past the microsecond": 16}
-"""A case that calls it in one step alone, counted from 1: that step is held, and the case's others run (#510)."""
+"""A case that calls it in one step alone, counted from 1: that step is held, and the case's others run (#602)."""
 
 
 @pytest.mark.parametrize("case", CASES, ids=[it.name for it in CASES])
@@ -106,7 +106,7 @@ async def test_temporal_without_era(without_era: PersistenceManager, case: Case)
     try:
         await run_case(without_era, "temporal.yaml", case)
     except Exception:
-        pytest.xfail("the temporal arithmetic function is called where the session may not (#510)")
+        pytest.xfail("the temporal arithmetic function is called where the session may not (#602)")
     pytest.fail("A case calling the temporal arithmetic function passes without the era functions: take out the hold")
 
 

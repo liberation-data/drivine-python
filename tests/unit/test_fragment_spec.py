@@ -317,12 +317,16 @@ def test_a_callers_name_the_module_binds_on_oracle_is_refused_as_bound_already()
 
 
 def test_oracle_says_which_of_the_graphs_functions_a_fragment_calls_and_calls_none_the_graph_lacks():
-    year = compile_fragment("ORACLE", "g", "value", "n.born.year", PEOPLE)
-    assert (year.calls_stored_era, year.calls_stored_nulls_equal) == (True, False)
+    # A day of the week is worked out of the store's timestamp, which a year BC is read into by the graph's function. A
+    # date's or a moment's year is read off its text. Since compiler 0.54.0 a clock's is read off its time alone, which
+    # has no year to be BC, so the year calls the function no more.
+    day = compile_fragment("ORACLE", "g", "value", "n.born.dayOfWeek", PEOPLE)
+    assert (day.calls_stored_era, day.calls_stored_nulls_equal) == (True, False)
+    assert not compile_fragment("ORACLE", "g", "value", "n.born.year", PEOPLE).calls_stored_era
     assert compile_fragment("ORACLE", "g", "value", "n.a / 0.0", PEOPLE).calls_stored_temporal_arithmetic
     # Where the graph was made without one, the module calls it not, as a statement's Fragments tells it.
-    assert "g_era(" in Fragments("ORACLE", "g", "people_").value("n.born.year")
-    assert "g_era(" not in Fragments("ORACLE", "g", "people_", era_stored=False).value("n.born.year")
+    assert "g_era(" in Fragments("ORACLE", "g", "people_").value("n.born.dayOfWeek")
+    assert "g_era(" not in Fragments("ORACLE", "g", "people_", era_stored=False).value("n.born.dayOfWeek")
 
 
 def test_an_order_of_several_terms_is_no_condition_or_value():

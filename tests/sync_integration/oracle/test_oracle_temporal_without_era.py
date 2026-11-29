@@ -93,7 +93,13 @@ def test_temporal_without_era(without_era: PersistenceManager, case: Case):
     if (held := PROBED_STEPS.get(case.name)) is not None:
         others = [step for number, step in enumerate(case.steps, 1) if number != held]
         run_case(without_era, "temporal.yaml", dataclasses.replace(case, steps=others))
-        return
+        # What the others made is still there: the step itself is run after them, and is held only while it fails.
+        try:
+            run_case(without_era, "temporal.yaml", dataclasses.replace(case, steps=[case.steps[held - 1]]))
+        except Exception as error:
+            assert "ORA-06575" in str(error), error
+            return
+        pytest.fail("The held step passes without the era functions: take out the hold")
     if case.name not in PROBED:
         run_case(without_era, "temporal.yaml", case)
         return

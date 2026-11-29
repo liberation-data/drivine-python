@@ -98,12 +98,13 @@ people = await pm.query(spec.bind({"city": "Sydney"}))
   as the index of a list or a map written that isn't indexed by its kind, and a map, or a list of maps or of lists,
   written as a property in `SET` or in a `CREATE` or `MERGE` pattern, are refused too, though Neo4j fails on them
   only when a row reaches them. A parameter given
-  a number, a text, a list or a map where `AND`, `OR`, `XOR`, `NOT`, `IN` or a property read takes another kind is
-  refused for that call (`RETURN $p AND true` given 1); null and a temporal value are not, nor is one a `WITH` renames
-  first. Any other value whose kind is known only when the row is read, such as a property, is compiled: a number or a
-  text read as a condition (by a `WHERE`, a `CASE WHEN`, a filter, `NOT` or `XOR`) fails as the statement runs, a
-  parameter's too. Elsewhere, as a side of `AND` or `OR`, or read for a property of its own, one of the wrong kind may
-  give null where Neo4j fails. A variable used as two kinds is refused, as Neo4j refuses it:
+  a value of another kind than `AND`, `OR`, `XOR`, `NOT`, `IN` or a property read takes, as a number, a text, a truth
+  value, a list or a map may be, is refused for that call (`RETURN $p AND true` given 1); null and a temporal value are
+  not, nor is one a `WITH` renames first. A property, and any other value whose kind is known only when the row is read,
+  is compiled: a number or a text read as a condition (by a `WHERE`, a `CASE WHEN`, a filter, `NOT` or `XOR`) fails as
+  the statement runs, and so does a parameter a `WHERE`, a `CASE WHEN` or a filter reads. Elsewhere one of the wrong
+  kind isn't told: as a side of `AND` or `OR`, or read for a property of its own, it may give null where Neo4j fails,
+  and as the list of an `IN` it may give true or false, or fail, as the store reads it. A variable used as two kinds is refused, as Neo4j refuses it:
   `MATCH (a)-[a]->()` fails with `a is a node, and is used as a relationship: a variable is of one kind, as in Neo4j.`
   So is one a pattern makes where it is bound already: `MATCH (a) CREATE (a)`, a path variable bound before its
   `MATCH`, or a relationship variable bound as something else. A pattern used as an expression, which tests for a

@@ -83,9 +83,17 @@ The cases that call the graph's temporal arithmetic function, which dropping the
 """
 
 
+PROBED_STEPS = {"A nanosecond past the microsecond": 16}
+"""A case that calls it in one step alone, counted from 1: that step is held, and the case's others run (#510)."""
+
+
 @pytest.mark.parametrize("case", CASES, ids=[it.name for it in CASES])
 def test_temporal_without_era(without_era: PersistenceManager, case: Case):
     clear(without_era)
+    if (held := PROBED_STEPS.get(case.name)) is not None:
+        others = [step for number, step in enumerate(case.steps, 1) if number != held]
+        run_case(without_era, "temporal.yaml", dataclasses.replace(case, steps=others))
+        return
     if case.name not in PROBED:
         run_case(without_era, "temporal.yaml", case)
         return

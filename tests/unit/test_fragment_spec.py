@@ -317,9 +317,9 @@ def test_a_callers_name_the_module_binds_on_oracle_is_refused_as_bound_already()
 
 
 def test_oracle_says_which_of_the_graphs_functions_a_fragment_calls_and_calls_none_the_graph_lacks():
-    # A day of the week is worked out of the store's timestamp, which a year BC is read into by the graph's function. The
-    # year is read off the text, whatever it is, so since compiler 0.54.0 it calls none: before, a clock's year did,
-    # which no clock has.
+    # A day of the week is worked out of the store's timestamp, which a year BC is read into by the graph's function. A
+    # date's or a moment's year is read off its text. Since compiler 0.54.0 a clock's is read off its time alone, which
+    # has no year to be BC, so the year calls the function no more.
     day = compile_fragment("ORACLE", "g", "value", "n.born.dayOfWeek", PEOPLE)
     assert (day.calls_stored_era, day.calls_stored_nulls_equal) == (True, False)
     assert not compile_fragment("ORACLE", "g", "value", "n.born.year", PEOPLE).calls_stored_era

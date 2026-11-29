@@ -97,9 +97,12 @@ people = await pm.query(spec.bind({"city": "Sydney"}))
   `WITH 123 AS x RETURN x.num` and `RETURN 1 IN 'foo'`. A step of 0 in `range()`, written or given, a parameter given
   as the index of a list or a map written that isn't indexed by its kind, and a map, or a list of maps or of lists,
   written as a property in `SET` or in a `CREATE` or `MERGE` pattern, are refused too, though Neo4j fails on them
-  only when a row reaches them. A value whose kind is
-  known only when the row is read, such as a property or a parameter, is compiled: where it is of the wrong kind, the
-  statement may give null where Neo4j fails. A variable used as two kinds is refused, as Neo4j refuses it:
+  only when a row reaches them. A parameter of the
+  wrong kind is refused for the call that gives it, as a side of `AND`, `OR` or `XOR`, the operand of `NOT`, the list of
+  an `IN` or the value a property is read of (`RETURN $p AND true` given 1). A value whose kind is known only when the row
+  is read, such as a property, is compiled: a number or a text read as a condition (by a `WHERE`, `NOT` or `XOR`) fails
+  as the statement runs, as on Neo4j. Elsewhere, as a side of `AND` or `OR` or read for a property of its own, one of the
+  wrong kind may give null where Neo4j fails. A variable used as two kinds is refused, as Neo4j refuses it:
   `MATCH (a)-[a]->()` fails with `a is a node, and is used as a relationship: a variable is of one kind, as in Neo4j.`
   So is one a pattern makes where it is bound already: `MATCH (a) CREATE (a)`, a path variable bound before its
   `MATCH`, or a relationship variable bound as something else. A pattern used as an expression, which tests for a

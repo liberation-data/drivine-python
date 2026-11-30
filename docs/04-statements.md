@@ -100,11 +100,15 @@ people = await pm.query(spec.bind({"city": "Sydney"}))
   only when a row reaches them. A parameter given a value of another kind than `AND`, `OR`, `XOR`, `NOT`, `IN` or a
   property read takes, as a number, a text, a truth value, a list or a map may be, is refused for that call (`RETURN $p
   AND true` given 1); null and a temporal value are not, nor is one a `WITH` renames first. A property, and any other
-  value whose kind is known only when the row is read, is compiled: a number or a text read as a condition (by a
-  `WHERE`, a `CASE WHEN`, a filter, `NOT` or `XOR`) fails as the statement runs, and so does a parameter a `WHERE`, a
-  `CASE WHEN` or a filter reads. A list, a map or a temporal value read as a condition is taken as null. One of the
-  wrong kind as a side of `AND` or `OR`, or read for a property of its own, may give null where Neo4j fails; and as the
-  list of an `IN` it may give true or false, or fail, as the store reads it. A variable used as two kinds is refused, as
+  value whose kind is known only when the row is read, is compiled: read as a condition (by a
+  `WHERE`, a `CASE WHEN`, a filter, `NOT` or `XOR`) where it turns out no truth value, it is null, and so is a parameter
+  a `WHERE`, a `CASE WHEN` or a filter reads. Neo4j fails there on a number, a text or a temporal value, reads a list as
+  whether it holds an item, and a map as true. A SQL store can't fail as Neo4j does: it may read the value for a row the
+  statement's other conditions exclude
+  ([drivine-cypher-spec#453](https://github.com/liberation-data/drivine-cypher-spec/issues/453)). A value of the
+  wrong kind as a side of `AND` or `OR`, or read for a property of its own, may give null where Neo4j fails or gives
+  another value, as `n.v AND true` gives null of a number; and as the list of an `IN` it may give true or false where
+  Neo4j gives another answer, or fail, as the store reads it. A variable used as two kinds is refused, as
   Neo4j refuses it:
   `MATCH (a)-[a]->()` fails with `a is a node, and is used as a relationship: a variable is of one kind, as in Neo4j.`
   So is one a pattern makes where it is bound already: `MATCH (a) CREATE (a)`, a path variable bound before its

@@ -112,9 +112,9 @@ people = await pm.query(spec.bind({"city": "Sydney"}))
   only the row tells, gives null where Neo4j fails
   ([drivine-cypher-spec#458](https://github.com/liberation-data/drivine-cypher-spec/issues/458)), but an item taken out of
   another value (`l[i][0]`) is read with no test of its kind, so Oracle may give a map, and Oracle and Postgres a single
-  value, as it is ([drivine-cypher-spec#230](https://github.com/liberation-data/drivine-cypher-spec/issues/230)). Where
-  both kinds are fixed or given, a parameter's too where a `WITH` names it again, it is refused, as is a list of
-  collected nodes or relationships read by a key known to be no integer; but a float given, or a temporal value, is
+  value, as it is ([drivine-cypher-spec#230](https://github.com/liberation-data/drivine-cypher-spec/issues/230)). A
+  temporal value aside, where both kinds are fixed or given, a parameter's too where a `WITH` names it again, it is
+  refused, as is a list of collected nodes or relationships read by a key known to be no integer; but a float given is
   not, and gives null as one only the row tells does. A value that turns out no list is read as a list of one by `IN`,
   `any`, `all`, `none`, `single` and a list comprehension, as on Neo4j, but on SQLite a temporal value or a map there is
   read as its parts

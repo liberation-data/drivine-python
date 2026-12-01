@@ -99,7 +99,7 @@ people = await pm.query(spec.bind({"city": "Sydney"}))
   written as a property in `SET` or in a `CREATE` or `MERGE` pattern, are refused too, though Neo4j fails on them
   only when a row reaches them. A parameter given a value of another kind than `AND`, `OR`, `XOR`, `NOT`, `IN` or a
   property read takes, as a number, a text, a truth value, a list or a map may be, is refused for that call (`RETURN $p
-  AND true` given 1); null and a temporal value are not, nor is one a `WITH` renames first. A property, and any other
+  AND true` given 1); null and a temporal value are not, nor is one a `WITH` renames first, but as an index or what it reads. A property, and any other
   value whose kind is known only when the row is read, is compiled: read as a condition (by a
   `WHERE`, a `CASE WHEN`, a filter, `NOT` or `XOR`) where it turns out no truth value, it is null, and so is a parameter
   a `WHERE`, a `CASE WHEN` or a filter reads. Neo4j fails there on a number, a text or a temporal value, reads a list as
@@ -107,8 +107,12 @@ people = await pm.query(spec.bind({"city": "Sydney"}))
   statement's other conditions exclude
   ([drivine-cypher-spec#453](https://github.com/liberation-data/drivine-cypher-spec/issues/453)). A value of the
   wrong kind as a side of `AND` or `OR`, or read for a property of its own, may give null where Neo4j fails or gives
-  another value, as `n.v AND true` gives null of a number; and as the list of an `IN` it may give true or false where
-  Neo4j gives another answer, or fail, as the store reads it. A variable used as two kinds is refused, as
+  another value, as `n.v AND true` gives null of a number. An index or a key of another kind than its subject's, which
+  only the row tells, gives null where Neo4j fails
+  ([drivine-cypher-spec#458](https://github.com/liberation-data/drivine-cypher-spec/issues/458)); one fixed or given,
+  named again by a `WITH` or not, is refused, a float given aside. A value that turns out no list is read as a list of one by
+  `IN`, `any`, `all`, `none`, `single` and a list comprehension, as on Neo4j, but on SQLite a date or a map there is
+  read as its parts ([drivine-cypher-spec#459](https://github.com/liberation-data/drivine-cypher-spec/issues/459)). A variable used as two kinds is refused, as
   Neo4j refuses it:
   `MATCH (a)-[a]->()` fails with `a is a node, and is used as a relationship: a variable is of one kind, as in Neo4j.`
   So is one a pattern makes where it is bound already: `MATCH (a) CREATE (a)`, a path variable bound before its
@@ -167,7 +171,7 @@ people = await pm.query(spec.bind({"city": "Sydney"}))
   ([drivine#680](https://github.com/liberation-data/drivine/issues/680)). Autoanalyze puts it right on its own within
   about a minute with Postgres's default settings; a read planned before then is slow until it ends.
 - On Oracle a text read out of JSON past 4,000 bytes is read whole where it is measured, cut, changed, searched or
-  reversed; an empty text is null; `reduce` doesn't run in a
+  reversed; `reduce` doesn't run in a
   statement that writes, in the step of a `reduce`, or where its step reads a path; and `map[key]` reads null where an
   expression gives the key. Two lists ordered with `<`, `<=`, `>` or `>=` are walked item by item by a function the
   query declares too, so such a comparison is refused in a statement that writes and in the step of a `reduce`. Lists or maps that may hold a null are compared item by item, as Cypher compares them:

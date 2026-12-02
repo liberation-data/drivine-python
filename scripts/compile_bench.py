@@ -11,8 +11,7 @@ It measures, each in a fresh interpreter where a fresh one is what a user's prog
   compiled `--runs` times (uncached), then `--runs` times again (cached). Each statement's time is the median of its
   runs, and the median, mean and p99 are over the statements. A statement the compiler refuses is timed as well, as a
   refusal is a compile too, and counted apart. The shared compiler keeps no parse cache, so the two columns agree up to
-  noise: they are kept, as the results' shape is the baseline's (tests/bench/compile-baseline.json), and the gate
-  compares the uncached figures.
+  noise: they are kept for the record, and the gate compares the uncached figures.
 
 With `--against`, it fails where a measure is worse than its bar by more than NOISE (see regressions): a compile's is
 the baseline's, and import's is that of the checkout `--import-against` names, timed in turn with this tree's.

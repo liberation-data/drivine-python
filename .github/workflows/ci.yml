@@ -77,8 +77,8 @@ jobs:
   # How long `import drivine` and compiling Cypher to SQL take, on one Python, so runs compare. The job fails where the
   # least of at least 7 fresh imports is worse by more than 10% than main's, timed in turn on the same runner (#496),
   # or where a first compile's median, or an uncached compile's median or p99, is worse by more than 10% than the
-  # baseline of the compiler Drivine had before the shared one (tests/bench/compile-baseline.json, #467's CI run; its
-  # import is printed for reference only). It records them in the run's summary and as an artifact.
+  # baseline (tests/bench/compile-baseline.json, CI's own run of main on the Cypher spec's corpus; its import is printed
+  # for reference only). It records them in the run's summary and as an artifact.
   compile-bench:
     runs-on: ubuntu-latest
     timeout-minutes: 20

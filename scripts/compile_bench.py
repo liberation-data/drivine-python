@@ -11,8 +11,8 @@ It measures, each in a fresh interpreter where a fresh one is what a user's prog
   compiled `--runs` times (uncached), then `--runs` times again (cached). Each statement's time is the median of its
   runs, and the median, mean and p99 are over the statements. A statement the compiler refuses is timed as well, as a
   refusal is a compile too, and counted apart. The shared compiler keeps no parse cache, so the two columns agree up to
-  noise: they are kept, as the results' shape is the baseline's (tests/bench/compile-baseline.json), which was measured
-  on a compiler that had one, and the gate compares the uncached figures.
+  noise: they are kept, as the results' shape is the baseline's (tests/bench/compile-baseline.json), and the gate
+  compares the uncached figures.
 
 With `--against`, it fails where a measure is worse than its bar by more than NOISE (see regressions): a compile's is
 the baseline's, and import's is that of the checkout `--import-against` names, timed in turn with this tree's.
@@ -269,8 +269,7 @@ def regressions(baseline: dict[str, Any], results: dict[str, Any]) -> list[str]:
     (`import_against`, CI's main), as a runner's type moved it by a quarter where the code didn't; with no such tree it
     isn't gated, and the baseline's is printed for reference. Per store, the first compile's median and the uncached
     compile's median and p99 are held to the baseline's. The cached figures are for the record: the shared compiler
-    keeps no parse of its own, so the two agree up to noise, and the baseline's cached figures were of a compiler that
-    kept one.
+    keeps no parse of its own, so the two agree up to noise.
     """
     measures: list[tuple[str, float, float]] = []
     if "import_against" in results:

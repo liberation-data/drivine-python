@@ -167,9 +167,9 @@ people = await pm.query(spec.bind({"city": "Sydney"}))
   ([drivine#680](https://github.com/liberation-data/drivine/issues/680)). Autoanalyze puts it right on its own within
   about a minute with Postgres's default settings; a read planned before then is slow until it ends.
 - On Oracle a text read out of JSON past 4,000 bytes is read whole where it is measured, cut, changed, searched or
-  reversed; an empty text is null; `reduce` doesn't run in a
-  statement that writes, in the step of a `reduce`, or where its step reads a path; and `map[key]` reads null where an
-  expression gives the key. Two lists ordered with `<`, `<=`, `>` or `>=` are walked item by item by a function the
+  reversed; `reduce` doesn't run in a
+  statement that writes, in the step of a `reduce`, or where its step reads a path; and `map[key]` reads no entry where the
+  key is a parameter given the empty text (`m[$k]`, `$k` `''`), as Oracle's paths read no empty key. Two lists ordered with `<`, `<=`, `>` or `>=` are walked item by item by a function the
   query declares too, so such a comparison is refused in a statement that writes and in the step of a `reduce`. Lists or maps that may hold a null are compared item by item, as Cypher compares them:
   where one holds a null, two written as the same JSON are null at once, and any other two are walked by the graph's
   function `<graph>_nulls_equal` (see [Connecting](02-connecting.md#connecting)), in a statement that writes and the step of a `reduce`

@@ -191,7 +191,7 @@ holds each store to the scenarios it passed, one by one, so none can slip back u
   digit, and still comes back as a float. A list or a map read from a property orders the texts in it by the
   database's collation, where other text is ordered by its code points, as Cypher does
   ([Cypher on Postgres, Oracle and SQLite](04-statements.md#cypher-on-postgres-oracle-and-sqlite)).
-- On Oracle, an empty text is null, and a text past 4,000 bytes is measured, cut, changed, searched and reversed
+- On Oracle, a text past 4,000 bytes is measured, cut, changed, searched and reversed
   whole; a quantified path pattern's `WHERE`, `reduce` and `map[key]` take less than on Postgres
   ([Cypher on Postgres, Oracle and SQLite](04-statements.md#cypher-on-postgres-oracle-and-sqlite)).
 

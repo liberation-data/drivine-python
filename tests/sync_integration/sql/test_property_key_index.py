@@ -159,10 +159,10 @@ def test_a_rows_number_empty_text_or_long_text_finds_the_node_it_is_equal_to(pm:
 def test_a_text_the_statement_works_out_or_an_item_of_a_list_it_writes_finds_its_node_though_empty_or_long(
     pm: PersistenceManager, seeded: None
 ):
-    # Not an empty text worked out: on Oracle, a text function gives null for one, as SQL holds no empty text.
-    rows = {"rows": [{"s": it} for it in [LONG, "p5"]]}
+    # An empty text worked out too: on Oracle a text function gives the empty text (liberation-data/drivine4j#416).
+    rows = {"rows": [{"s": it} for it in [LONG, "", "p5"]]}
     worked_out = "UNWIND $rows AS row MATCH (a:Person {id: toString(row.s)}) RETURN a.k ORDER BY a.k"
-    assert query(pm, worked_out, rows) == [-15, 5]
+    assert query(pm, worked_out, rows) == [-15, -13, 5]
     assert query(pm, "UNWIND ['', 'p5'] AS s MATCH (a:Person {id: s}) RETURN a.k ORDER BY a.k") == [-13, 5]
 
 

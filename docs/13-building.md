@@ -18,8 +18,9 @@ summary, and fails where the least of at least 7 fresh `import drivine`s is wors
 in turn on the same runner (`--import-against`, a checkout of main beside the tree: a runner's CPU type moved import
 by a quarter where the code didn't, #496), or where a store's first compile's median, or its uncached compile's median
 or p99, is worse than the baseline by more than 10% (`--against tests/bench/compile-baseline.json`): the baseline is
-the compiler Drivine had before the shared one, measured by CI before the switch (#467). The baseline's import is
-printed for reference only.
+CI's own results on the Cypher spec's corpus, taken again from the job's uploaded results by a change that moves the
+corpus, not by one that moves only the compiler, whose time it holds. The baseline's import is printed for reference
+only.
 
 The integration tests run on Neo4j, Memgraph, FalkorDB, Postgres, Oracle and SQLite. A test marked `written_in_cypher`
 seeds and reads back in Cypher with statements of no language, and on the SQL stores those are sent as Cypher, which is

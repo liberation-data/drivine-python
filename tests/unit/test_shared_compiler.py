@@ -171,6 +171,17 @@ def test_each_value_oracle_returns_is_encoded_again_and_no_other_stores_is():
         assert "JSON_TRANSFORM" not in compile_cypher("MATCH (n:A) RETURN n", {}, store, "g").sql
 
 
+def test_oracle_returns_a_reads_rows_and_a_writes_rows_as_text_and_no_other_store_does():
+    # python-oracledb's thin mode can't read OSON version 2, which a node updated in place can come back as even encoded
+    # again (#609): a read gives each row's value as its text (oracleReadsAsText), a write all its rows in one row.
+    read = compile_cypher("MATCH (n:A) RETURN n", {}, "ORACLE", "g").sql
+    assert "RETURNING CLOB EXTENDED) AS result" in read
+    assert '"rows:json"' in compile_cypher("CREATE (n:A) RETURN n", {}, "ORACLE", "g").sql
+    for store in ("POSTGRES", "SQLITE"):
+        assert "EXTENDED" not in compile_cypher("MATCH (n:A) RETURN n", {}, store, "g").sql
+        assert "rows:json" not in compile_cypher("CREATE (n:A) RETURN n", {}, store, "g").sql
+
+
 def test_a_refusal_is_a_drivine_error_with_the_compilers_message_and_the_statements_spec():
     spec = QuerySpecification[Any](cypher_statement("MATCH (n) WHERE n.a = $x RETURN n"))
     for store in ("POSTGRES", "ORACLE", "SQLITE"):

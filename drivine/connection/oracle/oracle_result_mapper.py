@@ -34,8 +34,9 @@ class OracleResultMapper:
         layout: bool = False,
     ) -> list[Any]:
         """
-        The rows mapped, with `layout`, as a compiled statement's and the object manager's own are, each JSON value
-        read in the store layout (see value_layout); a user's own SQL is read as the driver reads it.
+        The rows mapped, with `layout`, as the object manager's own are, each JSON value read in the store layout (see
+        value_layout); a user's own SQL is read as the driver reads it. A compiled statement's are read from their text:
+        see map_compiled_rows.
         """
         return GraphResultMapper.post_process(self.map_rows(rows, columns, layout), spec)
 

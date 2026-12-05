@@ -32,7 +32,10 @@ UPDATES = [
     "SET n.s = 'long text ' + toString(n.n)",
     "SET n.when = date('2024-01-01')",
 ]
-"""Each the way one node is updated in place; one more node is created and left as it is."""
+"""
+Each the way one node is updated in place; one more node is created and left as it is. Each node is found and ordered
+by `i`, which no update changes.
+"""
 
 COUNT = len(UPDATES) + 1
 
@@ -44,10 +47,10 @@ def spec(cypher: str, parameters: dict[str, Any] | None = None) -> QuerySpecific
 async def updated(pm: PersistenceManager) -> list[dict[str, Any]]:
     """Makes the nodes anew, updates each in place, and gives each node's properties as they are then held."""
     await pm.query(spec("MATCH (n) WHERE n:CyInPlace OR n:CyInPlaceMade DETACH DELETE n"))
-    await pm.query(spec("UNWIND range(0, $last) AS i CREATE (:CyInPlace {n: i, f: 1.0})", {"last": COUNT - 1}))
+    await pm.query(spec("UNWIND range(0, $last) AS i CREATE (:CyInPlace {i: i, n: i, f: 1.0})", {"last": COUNT - 1}))
     for i, update in enumerate(UPDATES):
-        await pm.query(spec(f"MATCH (n:CyInPlace {{n: $n}}) {update}", {"n": i}))
-    return await pm.query(spec("MATCH (n:CyInPlace) RETURN properties(n) ORDER BY n.n"))
+        await pm.query(spec(f"MATCH (n:CyInPlace {{i: $i}}) {update}", {"i": i}))
+    return await pm.query(spec("MATCH (n:CyInPlace) RETURN properties(n) ORDER BY n.i"))
 
 
 def no_stamp(found: list[Any]) -> list[Any]:
@@ -61,7 +64,7 @@ async def test_a_read_returns_a_node_updated_in_place(pm: PersistenceManager):
     assert isinstance(held[-1]["f"], float)
     assert held[UPDATES.index("SET n.big = 9007199254740993")]["big"] == 9007199254740993
     assert held[UPDATES.index("SET n.when = date('2024-01-01')")]["when"] == "2024-01-01"
-    order = "ORDER BY n.n"
+    order = "ORDER BY n.i"
     assert no_stamp(await pm.query(spec(f"MATCH (n:CyInPlace) RETURN n {order}"))) == no_stamp(held)
     assert no_stamp(await pm.query(spec(f"MATCH (n:CyInPlace) RETURN n {order} LIMIT {COUNT}"))) == no_stamp(held)
     assert no_stamp(await pm.query(spec(f"MATCH (n:CyInPlace) RETURN n {{.*}} {order}"))) == no_stamp(held)
@@ -73,10 +76,10 @@ async def test_a_read_returns_a_node_updated_in_place(pm: PersistenceManager):
 @pytest.mark.parametrize(
     "write",
     [
-        "MATCH (n:CyInPlace) CREATE (:CyInPlaceMade {n: n.n}) RETURN n ORDER BY n.n",
-        "MATCH (n:CyInPlace) CREATE (:CyInPlaceMade {n: n.n}) RETURN properties(n) ORDER BY n.n",
-        "MATCH (n:CyInPlace) CREATE (n)-[:MADE]->(:CyInPlaceMade {n: n.n}) RETURN n ORDER BY n.n",
-        "MATCH (n:CyInPlace) CREATE (n)-[r:MADE]->(:CyInPlaceMade {n: n.n}) DELETE r RETURN n ORDER BY n.n",
+        "MATCH (n:CyInPlace) CREATE (:CyInPlaceMade {n: n.i}) RETURN n ORDER BY n.i",
+        "MATCH (n:CyInPlace) CREATE (:CyInPlaceMade {n: n.i}) RETURN properties(n) ORDER BY n.i",
+        "MATCH (n:CyInPlace) CREATE (n)-[:MADE]->(:CyInPlaceMade {n: n.i}) RETURN n ORDER BY n.i",
+        "MATCH (n:CyInPlace) CREATE (n)-[r:MADE]->(:CyInPlaceMade {n: n.i}) DELETE r RETURN n ORDER BY n.i",
     ],
 )
 async def test_a_write_returns_a_node_updated_in_place_and_is_kept(pm: PersistenceManager, write: str):
@@ -88,9 +91,7 @@ async def test_a_write_returns_a_node_updated_in_place_and_is_kept(pm: Persisten
 async def test_a_merge_returns_a_node_it_found_updated_in_place(pm: PersistenceManager):
     held = await updated(pm)
     for i in range(COUNT):
-        assert no_stamp(await pm.query(spec("MERGE (n:CyInPlace {n: $n}) RETURN n", {"n": held[i]["n"]}))) == no_stamp(
-            [held[i]]
-        )
+        assert no_stamp(await pm.query(spec("MERGE (n:CyInPlace {i: $i}) RETURN n", {"i": i}))) == no_stamp([held[i]])
     assert await pm.query(spec("MATCH (n:CyInPlace) RETURN count(n)")) == [COUNT]
 
 
@@ -98,7 +99,7 @@ async def badge_updated_in_place(gom: StatelessGraphObjectManager, pm: Persisten
     """A Badge, two bags and open labels, saved, then updated in place by a Cypher SET and a save of a bag."""
     await pm.query(spec("MATCH (n:Badge) DETACH DELETE n"))
     await gom.save(Badge(uuid="b1", name="Ada", metadata={"a": 1, "b": 2.5}, extras={"x": 1, "y": 2}, kinds=["Kept"]))
-    await pm.query(spec("MATCH (n:Badge {uuid: 'b1'}) SET n.name = 'Grace', n.since = date('2024-01-01')"))
+    await pm.query(spec("MATCH (n:Badge {uuid: 'b1'}) SET n.name = 'Grace', n.`metadata.since` = date('2024-01-01')"))
     loaded = await gom.load(Badge, "b1")
     assert loaded is not None
     loaded.metadata = {**loaded.metadata, "c": 3}

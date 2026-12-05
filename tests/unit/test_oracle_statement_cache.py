@@ -166,3 +166,109 @@ def test_a_statement_ending_in_a_line_comment_is_tagged_on_a_line_of_its_own():
         "SELECT :b0 FROM dual -- one\n/* drivine: binary doubles b0 */"
     )
     assert _apart("SELECT :b0 FROM dual -- one", {"b0": 1.0}) == "SELECT :b0 FROM dual -- one"
+
+
+class TextCursor(Cursor):
+    """A cursor whose statement gives one row, its one column a value as its text in Oracle's extended JSON, a CLOB."""
+
+    def __init__(self, session: "Session") -> None:
+        super().__init__(session)
+        self.description = [("RESULT",)]
+
+    async def fetchall(self) -> list[Any]:
+        return [[TEXT]]
+
+    async def fetchmany(self, count: int) -> list[Any]:
+        return [[TEXT]]
+
+
+class SyncTextCursor(TextCursor):
+    def execute(self, statement: str, parameters: Any = None, **_: Any) -> None:  # type: ignore[override]
+        self.session.run.append(statement)
+
+    def fetchall(self) -> list[Any]:  # type: ignore[override]
+        return [[TEXT]]
+
+    def fetchmany(self, count: int) -> list[Any]:  # type: ignore[override]
+        return [[TEXT]]
+
+
+class TextSession(Session):
+    def cursor(self) -> Cursor:
+        return SyncTextCursor(self) if self.sync else TextCursor(self)
+
+
+TEXT = '{"d":{"$t":"date","v":"2024-01-01","s":"10000020240101"},"f":{"$numberDouble":2},"big":9007199254740993}'
+READ_TEXT = {"d": "2024-01-01", "f": 2.0, "big": 9007199254740993}
+
+
+async def test_a_compiled_reads_rows_are_read_from_their_text_through_query_and_a_cursor():
+    """A compiled Cypher read gives each row's value as its text (oracleReadsAsText, #609), read so, and none else."""
+    connection = OracleConnection(TextSession(), None, "s", "cache_unit", "db|me")
+    read = await connection.query(QuerySpecification[Any](cypher_statement(READ)))
+    assert read == [READ_TEXT] and isinstance(read[0]["f"], float)
+    opened = await connection.open_cursor(CursorSpecification[Any](cypher_statement(READ)))
+    assert (await opened.read(10))[0] == [READ_TEXT]
+    # A user's own SQL is handed back as the driver gives it.
+    assert await connection.query(QuerySpecification[Any](SQL)) == [TEXT]
+
+
+def test_the_sync_api_reads_a_compiled_reads_rows_from_their_text_too():
+    connection = SyncOracleConnection(TextSession(sync=True), None, "s", "cache_unit", "db|me")
+    assert connection.query(QuerySpecification[Any](cypher_statement(READ))) == [READ_TEXT]
+    opened = connection.open_cursor(CursorSpecification[Any](cypher_statement(READ)))
+    assert opened.read(10)[0] == [READ_TEXT]
+
+
+class Lob:
+    """A CLOB as an implicit result gives one, whatever the statement asked."""
+
+    def __init__(self, text: str) -> None:
+        self.text = text
+
+    async def read(self) -> str:
+        return self.text
+
+
+class SyncLob(Lob):
+    def read(self) -> str:  # type: ignore[override]
+        return self.text
+
+
+class WrittenCursor(Cursor):
+    """A block's cursor: no rows of its own, and one implicit result, its one row the rows as text in `rows:json`."""
+
+    def getimplicitresults(self) -> list[Any]:
+        result = SyncTextCursor(self.session) if self.session.sync else TextCursor(self.session)
+        result.description = [("rows:json",)]
+        lob = SyncLob if self.session.sync else Lob
+        written = [[lob(f"[{TEXT},null]")]]
+        result.fetchall = (lambda: written) if self.session.sync else (lambda: _rows(written))  # type: ignore[method-assign]
+        return [result]
+
+
+class SyncWrittenCursor(WrittenCursor, SyncCursor):
+    pass
+
+
+async def _rows(rows: list[Any]) -> list[Any]:
+    return rows
+
+
+class WrittenSession(Session):
+    def cursor(self) -> Cursor:
+        return SyncWrittenCursor(self) if self.sync else WrittenCursor(self)
+
+
+WRITE = "CREATE (n:Claim) RETURN n"
+
+
+async def test_a_compiled_writes_rows_are_read_from_the_one_row_of_text_it_hands_back():
+    """A compiled Cypher write's rows come back all in one row's CLOB (oracleRowsAsText, #609), read so, in order."""
+    connection = OracleConnection(WrittenSession(), None, "s", "cache_unit", "db|me")
+    assert await connection.query(QuerySpecification[Any](cypher_statement(WRITE))) == [READ_TEXT, None]
+
+
+def test_the_sync_api_reads_a_compiled_writes_rows_from_their_text_too():
+    connection = SyncOracleConnection(WrittenSession(sync=True), None, "s", "cache_unit", "db|me")
+    assert connection.query(QuerySpecification[Any](cypher_statement(WRITE))) == [READ_TEXT, None]

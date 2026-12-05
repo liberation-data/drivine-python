@@ -30,15 +30,17 @@ class Sample:
 
 
 def numbers_text(size: int) -> Sample:
-    """The JSON text of a list of numbers 0, 1, …, padded with spaces to exactly `size` bytes."""
+    """
+    The compact JSON text of a list of numbers 0, 1, …, exactly `size` bytes: the last is given zeros to make up the
+    length, not spaces, so the text the host writes of the list is as long, and crosses each limit where its text does.
+    """
     items: list[str] = []
     length = 2
     while length + len(str(len(items))) + 1 <= size:
         length += len(str(len(items))) + (1 if items else 0)
         items.append(str(len(items)))
-    text = "[" + ",".join(items)
-    count = len(items)
-    return Sample(text + " " * (size - len(text) - 1) + "]", count, count * (count - 1) // 2)
+    items[-1] += "0" * (size - length)
+    return Sample("[" + ",".join(items) + "]", len(items), sum(int(it) for it in items))
 
 
 def doubles_text(size: int) -> Sample:
@@ -108,7 +110,7 @@ async def test_reads_back_a_multibyte_text_whole_from_json_p(pm: PersistenceMana
 
 @pytest.mark.parametrize("size", SIZES)
 async def test_reads_a_list_parameter_given_as_a_list(pm: PersistenceManager, size: int):
-    # A list the caller gives, not its text: the host writes its JSON text, about as long.
+    # A list the caller gives, not its text: the host writes its JSON text, as long.
     sample = numbers_text(size)
     assert await sql(pm, NUMBERS, {"p": json.loads(sample.text)}) == [{"n": sample.count, "s": sample.sum}]
 

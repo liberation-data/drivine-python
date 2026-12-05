@@ -27,6 +27,7 @@ import pytest
 
 from drivine import ConnectionProperties, QuerySpecification
 from drivine.backend.oracle.oracle_graph import OracleGraph
+from drivine.connection.oracle.oracle_result_mapper import OracleResultMapper
 from drivine.connection.oracle.oracle_spec_compiler import OracleSpecCompiler
 from drivine.cypher.shared_compiler import compile_cypher
 from drivine.testing.drivine_test_containers import TEST_CONTAINER_PASSWORD
@@ -143,7 +144,10 @@ def parsed(cypher: str, bound_ms: int) -> tuple[int, list[str]]:
                 with connection.cursor() as cursor:
                     cursor.execute(statement, parameters, fetch_lobs=False)
                     rows = cursor.fetchall()
-                    outcome["rows"] = [json.dumps(it[0], separators=(",", ":"), default=number) for it in rows]
+                    # Each row's value as the library reads its text (oracleReadsAsText).
+                    columns = [it[0] for it in cursor.description]
+                    values = OracleResultMapper().map_compiled_rows(rows, columns, QuerySpecification[Any]())
+                    outcome["rows"] = [json.dumps(it, separators=(",", ":"), default=number) for it in values]
             except BaseException as e:  # noqa: BLE001 - raised again where the test waits
                 outcome["error"] = e
 

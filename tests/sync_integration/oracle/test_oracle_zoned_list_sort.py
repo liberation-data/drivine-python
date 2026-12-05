@@ -19,6 +19,7 @@ import oracledb
 import pytest
 
 from drivine.backend.oracle.oracle_graph import OracleGraph
+from drivine.connection.oracle.oracle_result_mapper import OracleResultMapper
 from drivine.connection.oracle.oracle_spec_compiler import OracleSpecCompiler
 from drivine.cypher.shared_compiler import compile_cypher
 from drivine.sync import ConnectionProperties, QuerySpecification
@@ -142,8 +143,13 @@ def rows(cypher: str, seconds: float = 10) -> list[str]:
         try:
             with connection.cursor() as cursor:
                 cursor.execute(compiled.statement, compiled.parameters, fetch_lobs=False)
-                found = cursor.fetchall() if cursor.description else cursor.getimplicitresults()[0].fetchall()
-                outcome["rows"] = [json.dumps(it[0], separators=(",", ":"), default=number) for it in found]
+                read = cursor if cursor.description else cursor.getimplicitresults()[0]
+                found = [[it.read() if hasattr(it, "read") else it for it in row] for row in read.fetchall()]
+                # Each row's value as the library reads its text (oracleReadsAsText, oracleRowsAsText).
+                values = OracleResultMapper().map_compiled_rows(
+                    found, [it[0] for it in read.description], QuerySpecification[Any]()
+                )
+                outcome["rows"] = [json.dumps(it, separators=(",", ":"), default=number) for it in values]
         except BaseException as e:  # noqa: BLE001 - raised again where the test waits
             outcome["error"] = e
         finally:

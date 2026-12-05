@@ -340,13 +340,15 @@ END;""")
 
     def held_properties(self, model: FragmentModel) -> GraphStatement:
         """
-        Re-encoded with JSON_TRANSFORM: a document updated in place, as every save updates one, comes back as OSON
-        version 2, which the thin drivers can't read (oracle/python-oracledb#622, oracle/node-oracledb#1796).
+        As its text in Oracle's extended JSON, read in the store layout (see OracleResultMapper): a document updated in
+        place, as every save updates one, is held as OSON version 2, which python-oracledb's thin mode can't read
+        (DPY-3021, oracle/python-oracledb#622), and encoded again with JSON_TRANSFORM it still came back so on Oracle
+        23.26.4 (#609). Text, no driver decodes it.
         """
         return IdKeyedStatement(
             "\n".join(
                 [
-                    f"SELECT JSON_TRANSFORM({NODE_ROW}.props, KEEP '$') AS \"props\"",
+                    f'SELECT JSON_SERIALIZE({NODE_ROW}.props RETURNING CLOB EXTENDED) AS "props:json"',
                     self._found_by_id(model, self._id_predicate(model, NODE_ROW), NODE_ROW),
                 ]
             )

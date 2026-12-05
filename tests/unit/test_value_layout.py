@@ -222,3 +222,52 @@ def test_a_value_a_driver_parsed_already_is_read_in_the_layout_and_a_users_own_s
     mapper = OracleResultMapper()
     assert mapper.map_rows([[{"d": tag}]], ["result"], layout=True) == [{"d": "2024-01-01"}]
     assert mapper.map_rows([[{"d": tag}]], ["result"]) == [{"d": tag}]
+
+
+def test_a_compiled_statements_rows_are_read_from_oracles_extended_json_text():
+    from typing import Any
+
+    from drivine.connection.oracle.oracle_result_mapper import ROWS_AS_TEXT, OracleResultMapper
+    from drivine.query.query_specification import QuerySpecification
+
+    mapper = OracleResultMapper()
+    spec = QuerySpecification[Any]()
+    tag = '{"$t":"date","v":"2024-01-01","s":"10000020240101"}'
+    # A read's rows, a value each in RESULT: a float marked as one, NaN and the infinities, a whole number in full,
+    # a tag, a user's map with a $ key, which the layout escapes, and a null.
+    read = mapper.map_compiled_rows(
+        [
+            ['{"$numberDouble":2}'],
+            ['[{"$numberDouble":2.5},{"$numberDouble":"Nan"},{"$numberDouble":"Inf"},{"$numberDouble":"-Inf"}]'],
+            ["9007199254740993"],
+            [f'{{"d":{tag},"$$numberDouble":1}}'],
+            [None],
+        ],
+        ["RESULT"],
+        spec,
+    )
+    assert read[0] == 2.0 and isinstance(read[0], float)
+    assert read[1][0] == 2.5 and math.isnan(read[1][1]) and read[1][2:] == [math.inf, -math.inf]
+    assert read[2] == 9007199254740993
+    assert read[3] == {"d": "2024-01-01", "$numberDouble": 1}
+    assert read[4] is None
+    # A write's rows, all in one row as a list; none where it returned none.
+    written = mapper.map_compiled_rows([[f'[{{"n":{tag}}},{{"$numberDouble":-0.0}},null]']], [ROWS_AS_TEXT], spec)
+    assert written[0] == {"n": "2024-01-01"} and math.copysign(1, written[1]) < 0 and written[2] is None
+    assert mapper.map_compiled_rows([["[]"]], [ROWS_AS_TEXT], spec) == []
+    assert mapper.map_compiled_rows([], [ROWS_AS_TEXT], spec) == []
+
+
+def test_a_json_text_column_is_read_from_oracles_extended_json():
+    """The held properties are read as such a column (`props:json`, #609): a float stays a float, a null is None."""
+    from typing import Any
+
+    from drivine.connection.oracle.oracle_result_mapper import OracleResultMapper
+    from drivine.query.query_specification import QuerySpecification
+
+    mapper = OracleResultMapper()
+    text = '{"f":{"$numberDouble":2},"n":2,"x":{"$numberDouble":"Nan"},"$$k":{"$$numberDouble":1},"b":9007199254740993}'
+    [held] = mapper.map_query_results([[text]], ["props:json"], QuerySpecification[Any]())
+    assert held["f"] == 2.0 and isinstance(held["f"], float) and held["n"] == 2 and isinstance(held["n"], int)
+    assert math.isnan(held["x"]) and held["$k"] == {"$numberDouble": 1} and held["b"] == 9007199254740993
+    assert mapper.map_query_results([[None]], ["props:json"], QuerySpecification[Any]()) == [None]

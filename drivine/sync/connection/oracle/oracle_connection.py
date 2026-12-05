@@ -97,9 +97,10 @@ class OracleConnection(Connection):
             if cursor is not None:
                 cursor.close()
         log_statement(self.session_id, finalized, start)
-        # A compiled statement's rows, and the object manager's own, are in the store layout.
-        layout = sql is not finalized or finalized.store_layout
-        return self.result_mapper.map_query_results(_read_lobs(rows), columns, finalized, layout)
+        if sql is not finalized:
+            return self.result_mapper.map_compiled_rows(_read_lobs(rows), columns, finalized)
+        # The object manager's own rows are in the store layout.
+        return self.result_mapper.map_query_results(_read_lobs(rows), columns, finalized, finalized.store_layout)
 
     def open_cursor(self, spec: CursorSpecification[T]) -> OracleCursor[T]:
         finalized = spec.finalized_copy("SQL")
@@ -118,7 +119,9 @@ class OracleConnection(Connection):
         statement = _apart(compiled.statement, bindable)
         _prepare(cursor, statement, sql is not finalized)
         cursor.execute(statement, bindable, fetch_lobs=False)
-        return OracleCursor(finalized, cursor, self.result_mapper, sql is not finalized or finalized.store_layout)
+        return OracleCursor(
+            finalized, cursor, self.result_mapper, finalized.store_layout, compiled=sql is not finalized
+        )
 
     def _compiled(self, finalized: QuerySpecification[T]) -> QuerySpecification[T]:
         """

@@ -204,10 +204,6 @@ def case_held(label: str) -> Any:
 MAIL_COPY = f"{lower_copies.PREFIX}$mail"
 """The copy of `$mail`, named for the user's name as each lookup and the ignore-case index read it."""
 
-UNMERGED_539 = (
-    "Postgres's save names the copy in the shared module, fixed in compiler v0.56.0 (drivine-cypher-spec#539)"
-)
-
 
 def test_a_dollar_named_case_insensitive_property_is_found_ignoring_case(
     gom: StatelessGraphObjectManager, pm: PersistenceManager
@@ -222,8 +218,6 @@ def test_a_dollar_named_case_insensitive_property_is_found_ignoring_case(
 def test_a_dollar_named_case_insensitive_property_is_found_through_its_copy_saved_before_the_index_and_after(
     gom: StatelessGraphObjectManager, pm: PersistenceManager
 ):
-    if pm.type is DatabaseType.POSTGRES:
-        pytest.skip(UNMERGED_539)
     label = f"CaseHeld{uuid.uuid4().hex[:10]}"
     held = case_held(label)
     spec = range_index(label, "$mail", ignore_case=True)
@@ -254,8 +248,6 @@ def test_a_dollar_named_case_insensitive_property_is_found_through_its_copy_save
 def test_two_dollar_named_values_differing_only_in_case_are_refused_under_a_constraint_that_ignores_case(
     gom: StatelessGraphObjectManager, pm: PersistenceManager
 ):
-    if pm.type is DatabaseType.POSTGRES:
-        pytest.skip(UNMERGED_539)
     label = f"CaseHeldUnique{uuid.uuid4().hex[:10]}"
     held = case_held(label)
     spec = uniqueness_constraint(label, "$mail", ignore_case=True)

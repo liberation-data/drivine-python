@@ -219,6 +219,10 @@ HELD: dict[str, dict[str, list[Hold]]] = {
         "A regular expression with a backreference": [
             Hold(240, ("sqlite",), steps=(1, 3, 4), repository="drivine-cypher-spec"),
         ],
+        # The native SQLite extension refuses \R, a line break of any kind, which the JVM's regular expressions answer.
+        "A regular expression's escapes and classes": [
+            Hold(352, ("sqlite",), steps=(6, 17), repository="drivine-cypher-spec"),
+        ],
         # Oracle's server sometimes ends the session mid-statement here (ORA-03113, DPY-4011), and passes it in most
         # runs, so it is skipped on Oracle, as drivine4j skips it (liberation-data/drivine4j#838, #839).
         "collect skips nulls": [Hold(838, ("oracle",), repository="drivine4j", skip=True)],

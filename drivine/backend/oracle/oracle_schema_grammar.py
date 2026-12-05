@@ -23,6 +23,7 @@ from drivine.backend.sql.sql_catalog import (
     catalog_properties,
     catalog_record,
 )
+from drivine.backend.sql.value_layout import held_key
 from drivine.model import lower_copies
 from drivine.schema.full_text_index_spec import FullTextIndexSpec
 from drivine.schema.lower_copy_statements import LOWER_COPY_KIND, LowerCopyStatements, Recording, catalog_entries
@@ -165,8 +166,10 @@ def _lower_copies(graph: OracleGraph) -> LowerCopyStatements:
     """
 
     def fill(label: str, property: str, batch: int) -> str:
+        # The copy is named for the user's name, and the value read where the node holds it, $$mail for $mail
+        # (drivine-cypher-spec#355).
         path = f"'$.{drivine4j_step(lower_copies.of(property))}'"
-        value = f"JSON_VALUE(n.props, '$.{drivine4j_step(property)}' RETURNING CLOB)"
+        value = f"JSON_VALUE(n.props, '$.{drivine4j_step(held_key(property))}' RETURNING CLOB)"
         copy = f"JSON_VALUE(n.props, {path} RETURNING CLOB)"
         return f"""DECLARE
     v_written NUMBER;

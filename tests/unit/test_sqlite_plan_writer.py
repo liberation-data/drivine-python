@@ -127,3 +127,27 @@ def test_a_target_of_a_date_id_is_unlinked_by_its_tags_text_and_the_one_still_he
     assert [tuple(it) for it in edges] == [("ON_DAY", str(second))]
     assert stamp_of(str(second)) == held
     assert sorted(names(db)) == [str(first), str(second)]
+
+
+def test_a_dollar_named_propertys_copy_is_named_for_the_users_name_in_a_save_and_in_the_fill(db: apsw.Connection):
+    # Held as $$mail, its copy is __drivine.lower.$mail, as each lookup and the ignore-case index read it
+    # (drivine-cypher-spec#355).
+    plan = WritePlan("sqlite")
+    shape = plan.shape(["Person"], "id")
+    plan.node(
+        shape, "id", "p1", stored_key("p1", "sqlite"), ["Person"], NodeWrites(set={"$mail": "ÀDA@X"}, lower=["$mail"])
+    )
+    plan.node(shape, "id", "p2", stored_key("p2", "sqlite"), ["Person"], NodeWrites(set={"$mail": "BOB@X"}))
+    written(db, plan)
+
+    def props(id: str) -> dict[str, Any]:
+        [(held,)] = db.execute(f"SELECT props FROM {GRAPH.nodes} WHERE props ->> '$.id' = ?", (id,)).fetchall()
+        found: dict[str, Any] = json.loads(str(held))
+        return found
+
+    assert props("p1")["$$mail"] == "ÀDA@X" and props("p1")["__drivine.lower.$mail"] == "àda@x"
+    assert "__drivine.lower.$mail" not in props("p2")
+    [(filled,)] = db.execute("SELECT drivine_lower_copies(?, 'Person', '$mail', 100)", (GRAPH.name,)).fetchall()
+    assert filled == 1
+    assert props("p2")["__drivine.lower.$mail"] == "bob@x"
+    assert [it for it in props("p1") if it.startswith("__drivine.lower.")] == ["__drivine.lower.$mail"]

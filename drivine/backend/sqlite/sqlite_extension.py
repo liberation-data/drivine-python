@@ -26,7 +26,7 @@ from drivine.drivine_error import DrivineError
 ENTRY = "sqlite3_drivinecypher_init"
 """The extension's entry point in the module's library."""
 
-HOST_VERSION = 2
+HOST_VERSION = 3
 """The version of the host functions' forms compiled SQL expects: the module's `SqliteFunctions.HOST_VERSION`."""
 
 PACKAGE = "drivine-cypher-compiler"

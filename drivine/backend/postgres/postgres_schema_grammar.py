@@ -17,6 +17,7 @@ from drivine.backend.sql.sql_catalog import (
     catalog_record,
 )
 from drivine.backend.sql.sql_graph import sql_text
+from drivine.backend.sql.value_layout import held_key
 from drivine.model import lower_copies
 from drivine.schema.full_text_index_spec import FullTextIndexSpec
 from drivine.schema.lower_copy_statements import LOWER_COPY_KIND, LowerCopyStatements, Recording, catalog_entries
@@ -80,18 +81,21 @@ def _lower_copies(graph: PostgresGraph) -> LowerCopyStatements:
     """
 
     def fill(label: str, property: str, batch: int) -> str:
+        # The copy is named for the user's name, and the value read where the node holds it, $$mail for $mail
+        # (drivine-cypher-spec#355).
         copy_key = sql_text(lower_copies.of(property))
+        held = held_key(property)
         return "\n".join(
             [
                 "WITH written AS (",
                 f"    UPDATE {graph.nodes} n",
-                f"    SET props = CASE WHEN n.props ->> {sql_text(property)} IS NULL THEN n.props - {copy_key}",
+                f"    SET props = CASE WHEN n.props ->> {sql_text(held)} IS NULL THEN n.props - {copy_key}",
                 f"                     ELSE n.props || jsonb_build_object({copy_key}, lower(n.props ->> "
-                f"{sql_text(property)})) END",
+                f"{sql_text(held)})) END",
                 "    WHERE n.nid IN (",
                 f"        SELECT m.nid FROM {graph.nodes} m",
                 f"        WHERE {has_labels('m', [label])} AND {text_of('m', lower_copies.of(property))} IS DISTINCT "
-                f"FROM lower({text_of('m', property)})",
+                f"FROM lower({text_of('m', held)})",
                 f"        LIMIT {batch})",
                 "    RETURNING 1)",
                 'SELECT count(*) AS "written" FROM written',

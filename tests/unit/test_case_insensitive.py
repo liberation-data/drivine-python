@@ -4,6 +4,7 @@ and the lookups that read it. The layout and statements are drivine4j's (liberat
 CaseInsensitiveStatementsTest pins them, so a store written by one library is read by the others.
 """
 
+import logging
 from collections.abc import Mapping
 from typing import Annotated, Any
 
@@ -220,6 +221,11 @@ class TestWrites:
         assert '["$$mail"]' in saved.bindings.values()
         assert '["$$mail"]' in backend.patch_one(model).bindings.values()
         assert '["$$mail"]' in backend.patch_many(model).bindings.values()
+        # Its copy is named for the user's name, $mail for $$mail (drivine-cypher-spec#355).
+        assert (
+            "c := '__drivine.lower.' || CASE WHEN SUBSTR(k, 1, 2) = '$$' THEN SUBSTR(k, 2) ELSE k END;"
+        ) in saved.text
+        assert "THEN o.remove(c);" in saved.text and "ELSE o.put(c, v); END IF;" in saved.text
 
     def test_on_oracle_a_block_without_copies_declares_no_lower_node(self):
         from tests.models import Person
@@ -332,6 +338,19 @@ class TestTheRecord:
             "LOWER(JSON_VALUE(n.props, '$.email' RETURNING CLOB)) || ' ') <> 0"
         ) in fill
         assert "AND ROWNUM <= 10000" in fill
+
+    def test_on_each_sql_store_a_fill_reads_a_dollar_named_property_as_held_and_names_its_copy_for_the_users_name(self):
+        # Held as $$mail, its copy is __drivine.lower.$mail, as each lookup reads it (drivine-cypher-spec#355).
+        def fill(type_: DatabaseType) -> str:
+            return schema_grammar_for(type_).lower_copies.fill("CiDollar", "$mail", 100)
+
+        assert (
+            "SET '$.\"__drivine.lower.$mail\"' = LOWER(JSON_VALUE(n.props, '$.\"$$mail\"' RETURNING CLOB))"
+        ) in fill(DatabaseType.ORACLE)
+        postgres = fill(DatabaseType.POSTGRES)
+        assert "jsonb_build_object('__drivine.lower.$mail', lower(n.props ->> '$$mail'))" in postgres
+        assert "CASE WHEN n.props ->> '$$mail' IS NULL THEN n.props - '__drivine.lower.$mail'" in postgres
+        assert "IS DISTINCT FROM lower((m.props ->> '$$mail'))" in postgres
 
 
 class TestLookups:
@@ -499,6 +518,56 @@ class TestTheCatalog:
             return None
 
         assert not await LowerCopyCatalog(run, _statements(), resolve).filled_in("Account", "email")
+
+    async def test_fills_a_dollar_named_property_in_again_on_a_sql_store_though_recorded_and_not_on_a_graph_engine(
+        self, caplog: pytest.LogCaptureFixture
+    ):
+        # One saved before drivine-cypher-spec#355 held its copy under __drivine.lower.$$mail, or none: every ensure
+        # fills it in again, and the fill writes only the nodes whose copy is out of step.
+        postgres = schema_grammar_for(DatabaseType.POSTGRES).lower_copies
+        recorded = [{"label": "CiDollar", "properties": '["$mail"]'}, {"label": "CiDollar", "properties": '["email"]'}]
+        engine_recorded = ['["CiDollar","$mail"]', '["CiDollar","email"]']
+
+        async def resolve() -> None:
+            return None
+
+        async def fills(statements: LowerCopyStatements, read: list[Any]) -> list[str]:
+            filled: list[str] = []
+
+            async def run(statement: str, bindings: Mapping[str, Any] | None) -> list[Any]:
+                if statement == statements.read:
+                    return read
+                for property in ("$mail", "email"):
+                    if statement == statements.fill("CiDollar", property, 3):
+                        filled.append(property)
+                        return [{"written": 0}]
+                return []
+
+            await LowerCopyCatalog(run, statements, resolve, batch=3).fill_in("CiDollar", ["$mail", "email"], False)
+            return filled
+
+        with caplog.at_level(logging.DEBUG, logger="drivine.schema"):
+            assert await fills(postgres, recorded) == ["$mail"]
+        # A heal that writes nothing, as on every ensure after the first, is logged at debug, not info.
+        [healed] = [it for it in caplog.records if "CiDollar.$mail" in it.getMessage()]
+        assert healed.levelno == logging.DEBUG and "on 0 node(s)" in healed.getMessage()
+        assert await fills(CYPHER_LOWER_COPIES, engine_recorded) == []
+
+        # The schema planner fills in only what the read leaves out: a $-named record is left out on a SQL store.
+        async def stored(statements: LowerCopyStatements, rows: list[Any]) -> set[tuple[str, str]]:
+            async def run(statement: str, bindings: Mapping[str, Any] | None) -> list[Any]:
+                return rows
+
+            return await LowerCopyCatalog(run, statements, resolve).stored()
+
+        assert await stored(postgres, recorded) == {("CiDollar", "email")}
+        assert await stored(CYPHER_LOWER_COPIES, engine_recorded) == {("CiDollar", "$mail"), ("CiDollar", "email")}
+
+        # A lookup still reads the whole record.
+        async def run_recorded(statement: str, bindings: Mapping[str, Any] | None) -> list[Any]:
+            return recorded
+
+        assert await LowerCopyCatalog(run_recorded, postgres, resolve).filled_in("CiDollar", "$mail")
 
     async def test_is_needed_to_ensure_an_item_that_ignores_case(self):
         class Empty:

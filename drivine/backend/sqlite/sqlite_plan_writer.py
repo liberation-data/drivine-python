@@ -8,6 +8,7 @@ from typing import Any, TypeVar
 
 import apsw
 
+from drivine.backend.sql.value_layout import user_key
 from drivine.backend.sql.write_plan import WriteReturns
 from drivine.backend.sqlite import exact_json
 from drivine.backend.sqlite.sqlite_graph import SqliteGraph, has_labels
@@ -584,20 +585,23 @@ def _set_and_unset(o: dict[str, Any], step: dict[str, Any]) -> None:
 
 def _lowered(o: dict[str, Any], keys: Any) -> dict[str, Any]:
     """
-    `o` with the lowercased copy of each property `keys` names, from what `o` holds, and without the copy of one that
-    holds nothing: see lower_copies. It is lowercased as the lower function lowercases what a lookup compares the copy
-    with. `o` itself where `keys` names none.
+    `o` with the lowercased copy of each property `keys` names as the node holds it (see held_key), from what `o`
+    holds, and without the copy of one that holds nothing: see lower_copies. The copy is named for the user's name,
+    `__drivine.lower.$mail` for `$$mail` (see user_key). It is lowercased as the lower function lowercases what a
+    lookup compares the copy with. `o` itself where `keys` names none.
     """
     names = _strings(keys)
     if not names:
         return o
     copied = dict(o)
     for key in names:
+        # Each key is the property as the node holds it; its copy is named for the user's name
+        # (drivine-cypher-spec#355).
         value = copied.get(key)
         if value is None:
-            copied.pop(lower_copies.of(key), None)
+            copied.pop(lower_copies.of(user_key(key)), None)
         else:
-            copied[lower_copies.of(key)] = _as_text(value).lower()
+            copied[lower_copies.of(user_key(key))] = _as_text(value).lower()
     return copied
 
 

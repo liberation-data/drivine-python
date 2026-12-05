@@ -11,7 +11,12 @@ from typing import Any
 
 from drivine.drivine_error import DrivineError
 from drivine.schema.full_text_index_spec import FullTextIndexSpec
-from drivine.schema.lower_copy_statements import LOWER_COPY_BATCH, LowerCopyStatements, column_of
+from drivine.schema.lower_copy_statements import (
+    CYPHER_LOWER_COPIES,
+    LOWER_COPY_BATCH,
+    LowerCopyStatements,
+    column_of,
+)
 from drivine.schema.range_index_spec import RangeIndexSpec
 from drivine.schema.schema_specs import item_name, lowercased
 from drivine.schema.uniqueness_constraint_spec import UniquenessConstraintSpec
@@ -86,7 +91,7 @@ class LowerCopyCatalog:
         if not properties:
             return
         stored: set[tuple[str, str]] = set() if again else self._stored()
-        for property in [it for it in properties if again or (label, it) not in stored]:
+        for property in [it for it in properties if again or self._healed(it) or (label, it) not in stored]:
             filled = 0
             while True:
                 rows = self._run(self._statements.fill(label, property, self._batch), None)
@@ -100,7 +105,9 @@ class LowerCopyCatalog:
             recording = self._statements.record(label, property)
             self._run(recording.statement, recording.bindings)
             self._recorded.add((label, property))
-            logger.info(
+            # A $-named property is filled in again on every ensure (see _healed): one that wrote nothing is no news.
+            logger.log(
+                logging.DEBUG if filled == 0 and self._healed(property) else logging.INFO,
                 "Filled in the lowercased copy of %s.%s on %d node(s), and recorded that every node has it",
                 label,
                 property,
@@ -108,8 +115,20 @@ class LowerCopyCatalog:
             )
 
     def stored(self) -> set[tuple[str, str]]:
-        """The lowercased copies the store records as filled in, each `(label, property)`, read now."""
-        return self._stored()
+        """
+        The lowercased copies the store records as filled in, each `(label, property)`, read now, but for those to fill
+        in again though recorded (see _healed): the schema planner's `ReadLowerCopies`, which fills in only what this
+        leaves out. A lookup reads the whole record (see filled_in).
+        """
+        return {it for it in self._stored() if not self._healed(it[1])}
+
+    def _healed(self, property: str) -> bool:
+        """
+        Whether `property` is filled in again though recorded: on a SQL store, one named with a `$`. One saved before
+        drivine-cypher-spec#355 held its copy under the escaped name, `__drivine.lower.$$mail`, which no lookup reads,
+        or held none; the fill writes only the nodes whose copy is out of step. The graph engines always named it right.
+        """
+        return self._statements is not CYPHER_LOWER_COPIES and property.startswith("$")
 
     def _stored(self) -> set[tuple[str, str]]:
         """What the store records, read now."""

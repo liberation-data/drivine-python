@@ -604,9 +604,10 @@ def prelude(graph: OracleGraph, declarations: Sequence[str], lowers: bool = Fals
 
 def _lower_node(nodes: str) -> str:
     """
-    `lower_node`: writes on the node the lowercased copy of each property `p_keys`, a JSON array, names, from what it
-    holds, and removes the copy of one that holds nothing, which an empty text is on Oracle. Oracle lowercases it, as it
-    lowercases what a lookup compares the copy with: see lower_copies. It is called once a write's change is told, so
+    `lower_node`: writes on the node the lowercased copy of each property `p_keys`, a JSON array, names as the node
+    holds it (see held_key), from what it holds, under the user's name (`__drivine.lower.$mail` for `$$mail`), and
+    removes the copy of one that holds nothing, which an empty text is on Oracle. Oracle lowercases it, as it lowercases
+    what a lookup compares the copy with: see lower_copies. It is called once a write's change is told, so
     the copies are no part of it. The copy is read and written as a CLOB, so a text past what a VARCHAR2 holds has its
     copy too.
     """
@@ -617,17 +618,20 @@ def _lower_node(nodes: str) -> str:
         o JSON_OBJECT_T;
         lowered JSON_ARRAY_T := JSON_ARRAY_T.parse(p_keys);
         k VARCHAR2(4000);
+        c VARCHAR2(4000);
         v CLOB;
     BEGIN
         SELECT props INTO held FROM {nodes} WHERE nid = p;
         o := JSON_OBJECT_T(held);
         FOR i IN 0 .. lowered.get_size - 1 LOOP
             k := lowered.get_string(i);
+            -- k is the property as the node holds it; its copy is named for the user's name, $mail for $$mail.
+            c := '{lower_copies.PREFIX}' || CASE WHEN SUBSTR(k, 1, 2) = '$$' THEN SUBSTR(k, 2) ELSE k END;
             v := NULL;
             IF o.has(k) AND NOT o.get(k).is_null THEN v := LOWER(o.get_clob(k)); END IF;
             -- Oracle keeps an empty text as null, so an empty property has no copy.
-            IF v IS NULL OR LENGTH(v) = 0 THEN o.remove('{lower_copies.PREFIX}' || k);
-            ELSE o.put('{lower_copies.PREFIX}' || k, v); END IF;
+            IF v IS NULL OR LENGTH(v) = 0 THEN o.remove(c);
+            ELSE o.put(c, v); END IF;
         END LOOP;
         -- An object type's methods are PL/SQL's: called in SQL, they are refused (ORA-40573).
         held := o.to_json;

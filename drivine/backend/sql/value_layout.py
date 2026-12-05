@@ -59,6 +59,16 @@ def held_key(name: str) -> str:
     return f"${name}" if name.startswith("$") else name
 
 
+def user_key(held: str) -> str:
+    """
+    The user's name of a property the store holds as `held`, undoing held_key: `$mail` for `$$mail`. A name held with a
+    `$` begins with `$$`; one that begins with a single `$` is no held name, and is given back as it is. The lowercased
+    copy of a property is named for the user's name (lower_copies.of), as each lookup and the ignore-case index read it
+    (liberation-data/drivine-cypher-spec#355).
+    """
+    return held[1:] if held.startswith("$$") else held
+
+
 def write(value: Any, store: SqlStore) -> Any:
     """`value` as a save writes it on `store` (see the module): as it is, or the module's text of it, `Held`."""
     made = prepared(value)

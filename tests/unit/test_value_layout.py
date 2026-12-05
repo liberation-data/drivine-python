@@ -14,7 +14,17 @@ from uuid import UUID
 import pytest
 
 from drivine.backend.sql.sql_json import to_json
-from drivine.backend.sql.value_layout import Held, TagText, held_key, read, read_after, read_value, write, write_props
+from drivine.backend.sql.value_layout import (
+    Held,
+    TagText,
+    held_key,
+    read,
+    read_after,
+    read_value,
+    user_key,
+    write,
+    write_props,
+)
 from drivine.backend.sqlite.sqlite_cypher_values import with_nan
 from drivine.drivine_error import DrivineError
 
@@ -73,6 +83,13 @@ def test_props_are_written_each_by_its_name_as_the_layout_holds_it():
     assert set(props) == {"$$price", "at", "name"}
     assert isinstance(props["at"], Held) and props["name"] == "x"
     assert held_key("$a") == "$$a" and held_key("a$") == "a$"
+
+
+def test_a_held_names_user_name_undoes_held_key_and_a_name_that_is_no_held_one_is_given_back_as_it_is():
+    for name in ["k", "$k", "$$k", "k$", "$", ""]:
+        assert user_key(held_key(name)) == name
+    # One $ alone is no held name, and keeps its $ (drivine-cypher-spec#355).
+    assert [user_key("$mail"), user_key("mail")] == ["$mail", "mail"]
 
 
 def test_a_held_value_is_spliced_into_the_json_as_it_is_and_a_text_like_its_stand_in_is_left_alone():

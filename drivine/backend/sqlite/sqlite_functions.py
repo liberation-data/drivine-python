@@ -31,6 +31,7 @@ from typing import Any, cast
 
 import apsw
 
+from drivine.backend.sql.value_layout import held_key
 from drivine.backend.sqlite import sqlite_cypher_functions, sqlite_extension, sqlite_graph
 from drivine.backend.sqlite.sqlite_arguments import text as text_of_argument
 from drivine.backend.sqlite.sqlite_graph import SqliteGraph, has_label, path, text_of
@@ -136,14 +137,17 @@ def _lower_copies(
     if graph is None or label is None or property is None:
         raise ValueError("drivine_lower_copies names a graph, a label and a property.")
     nodes = SqliteGraph(graph).nodes
+    # The copy is named for the user's name, and the value read where the node holds it, $$mail for $mail
+    # (drivine-cypher-spec#355).
+    held = held_key(property)
     copy = lower_copies.of(property)
 
     def lowered(alias: str) -> str:
-        return f"{sqlite_graph.LOWER}({text_of(alias, property)})"
+        return f"{sqlite_graph.LOWER}({text_of(alias, held)})"
 
     connection.execute(
         f"UPDATE {nodes} AS n\n"
-        f"SET props = CASE WHEN {text_of('n', property)} IS NULL THEN json_remove(n.props, {path(copy)}) "
+        f"SET props = CASE WHEN {text_of('n', held)} IS NULL THEN json_remove(n.props, {path(copy)}) "
         f"ELSE json_set(n.props, {path(copy)}, {lowered('n')}) END\n"
         "WHERE n.nid IN (\n"
         f"    SELECT m.nid FROM {nodes} m\n"

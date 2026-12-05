@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import math
 import re
+import uuid
 from datetime import UTC, date, datetime, time, timedelta, timezone
 from typing import Annotated, Any
 from zoneinfo import ZoneInfo
@@ -33,11 +34,15 @@ from drivine import (
     cypher_statement,
     equal_to,
     key,
+    lower_copies,
     max_,
     node_ref,
     not_equal_to,
+    range_index,
     refs,
+    uniqueness_constraint,
 )
+from tests.integration.stores import create, nodes
 
 
 class Held(NodeFragment, labels=["Held"]):
@@ -181,16 +186,79 @@ class CaseHeld(NodeFragment, labels=["CaseHeld"]):
     mail: Annotated[str | None, GraphProperty("$mail"), CaseInsensitive()] = None
 
 
+def case_held(label: str) -> Any:
+    """
+    A `$mail` held as `$$mail`, of a label of the test's own, so the items and records, which outlive its data, are its
+    own.
+    """
+
+    class Dollared(NodeFragment, labels=[label]):
+        id: Annotated[str, NodeId()]
+        mail: Annotated[str | None, GraphProperty("$mail"), CaseInsensitive()] = None
+
+    return Dollared
+
+
+MAIL_COPY = f"{lower_copies.PREFIX}$mail"
+"""The copy of `$mail`, named for the user's name as each lookup and the ignore-case index read it."""
+
+
 async def test_a_dollar_named_case_insensitive_property_is_found_ignoring_case(
     gom: StatelessGraphObjectManager, pm: PersistenceManager
 ):
-    if pm.type is not DatabaseType.SQLITE:
-        pytest.skip("Measured on SQLite only so far (drivine-cypher-spec#355)")
     await gom.save(CaseHeld(id="c1", mail="A@X.com"))
-    # The query DSL's filter on SQLite is the shared module's fragment, which reads the property as the layout holds
-    # it, `$$mail` (drivine-cypher-spec#235).
+    # The query DSL's filter on each SQL store is the shared module's fragment, which reads the property as the layout
+    # holds it, `$$mail` (drivine-cypher-spec#235).
     found = [it.id for it in await gom.load_all(CaseHeld, where=refs(CaseHeld).mail.eq_ignore_case("a@x.COM"))]
     assert found == ["c1"]
+
+
+async def test_a_dollar_named_case_insensitive_property_is_found_through_its_copy_saved_before_the_index_and_after(
+    gom: StatelessGraphObjectManager, pm: PersistenceManager
+):
+    label = f"CaseHeld{uuid.uuid4().hex[:10]}"
+    held = case_held(label)
+    spec = range_index(label, "$mail", ignore_case=True)
+
+    async def found(mail: str) -> list[str]:
+        return sorted(it.id for it in await gom.load_all(held, where=refs(held).mail.eq_ignore_case(mail)))
+
+    await gom.save(held(id="d0", mail="Before@X.com"))
+    assert await found("before@x.COM") == ["d0"]
+    assert (await gom.indexes.ensure(spec)).status == "CREATED"
+    await gom.save(held(id="d1", mail="Ann@X.com"))
+    # The node saved before the index has its copy filled in; the one saved after, written with it
+    # (drivine-cypher-spec#355).
+    assert await found("BEFORE@x.com") == ["d0"]
+    assert await found("ann@x.COM") == ["d1"]
+    for it in await nodes(pm, label):
+        assert [k for k in it if k.startswith(lower_copies.PREFIX)] == [MAIL_COPY]
+    # A node an earlier version saved, its copy under the held name, which no lookup reads: missed, until an ensure of
+    # the index already there fills its copy in again.
+    await create(pm, label, {"id": "d2", "$$mail": "Cid@X.com", f"{lower_copies.PREFIX}$$mail": "cid@x.com"})
+    assert await found("cid@x.COM") == []
+    assert (await gom.indexes.ensure(spec)).status == "ALREADY_MATCHING"
+    assert await found("CID@x.com") == ["d2"]
+    assert [it.get(MAIL_COPY) for it in await nodes(pm, label)] == ["before@x.com", "ann@x.com", "cid@x.com"]
+    await gom.indexes.drop(spec)
+
+
+async def test_two_dollar_named_values_differing_only_in_case_are_refused_under_a_constraint_that_ignores_case(
+    gom: StatelessGraphObjectManager, pm: PersistenceManager
+):
+    label = f"CaseHeldUnique{uuid.uuid4().hex[:10]}"
+    held = case_held(label)
+    spec = uniqueness_constraint(label, "$mail", ignore_case=True)
+    await gom.save(held(id="m1", mail="a@x.com"))
+    await gom.save(held(id="m2", mail="A@X.com"))
+    # Over the copy each node holds under the user's name: the two are one value ignoring case.
+    assert (await gom.constraints.ensure(spec)).status == "VIOLATION"
+    await gom.delete(held, "m2")
+    assert (await gom.constraints.ensure(spec)).status == "CREATED"
+    with pytest.raises(Exception):  # noqa: B017 - each store refuses in its own words
+        await gom.save(held(id="m3", mail="A@X.COM"))
+    assert (await gom.constraints.ensure(spec)).status == "ALREADY_MATCHING"
+    await gom.constraints.drop(spec)
 
 
 async def test_a_patch_that_removes_a_dollar_named_property_removes_it_as_the_layout_holds_it(

@@ -41,7 +41,7 @@ COUNT = len(UPDATES) + 1
 
 
 def spec(cypher: str, parameters: dict[str, Any] | None = None) -> QuerySpecification[Any]:
-    return QuerySpecification[Any](cypher_statement(cypher), parameters or {})
+    return QuerySpecification[Any](cypher_statement(cypher)).bind(parameters)
 
 
 async def updated(pm: PersistenceManager) -> list[dict[str, Any]]:
@@ -116,7 +116,8 @@ async def test_a_clear_save_reads_what_a_node_updated_in_place_holds(gom: Statel
     await gom.save(loaded, null_policy=NullPolicy.CLEAR)
     saved = await gom.load(Badge, "b1")
     assert saved is not None
-    assert (saved.name, saved.metadata, saved.extras, saved.kinds) == ("Grace", {"a": 1}, {"y": 2}, [])
+    # A flat bag's entries are never cleared: only a namespaced bag's held keys are (see bag_entries).
+    assert (saved.name, saved.metadata, saved.extras, saved.kinds) == ("Grace", {"a": 1}, {"x": 1, "y": 2}, [])
 
 
 async def test_an_update_reads_what_a_node_updated_in_place_holds(gom: StatelessGraphObjectManager, pm):

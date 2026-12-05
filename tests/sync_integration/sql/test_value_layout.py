@@ -251,14 +251,14 @@ def test_two_dollar_named_values_differing_only_in_case_are_refused_under_a_cons
     label = f"CaseHeldUnique{uuid.uuid4().hex[:10]}"
     held = case_held(label)
     spec = uniqueness_constraint(label, "$mail", ignore_case=True)
-    gom.save(held(id="u1", mail="a@x.com"))
-    gom.save(held(id="u2", mail="A@X.com"))
+    gom.save(held(id="m1", mail="a@x.com"))
+    gom.save(held(id="m2", mail="A@X.com"))
     # Over the copy each node holds under the user's name: the two are one value ignoring case.
     assert (gom.constraints.ensure(spec)).status == "VIOLATION"
-    gom.delete(held, "u2")
+    gom.delete(held, "m2")
     assert (gom.constraints.ensure(spec)).status == "CREATED"
     with pytest.raises(Exception):  # noqa: B017 - each store refuses in its own words
-        gom.save(held(id="u3", mail="A@X.COM"))
+        gom.save(held(id="m3", mail="A@X.COM"))
     assert (gom.constraints.ensure(spec)).status == "ALREADY_MATCHING"
     gom.constraints.drop(spec)
 

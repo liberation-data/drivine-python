@@ -512,16 +512,19 @@ def _graph(
     """
     if store != "ORACLE":
         return {"name": graph}
-    # A write's rows as a row of JSON each (oracleRowsAsText left false), as python-oracledb reads an implicit result's
-    # JSON rows whole, as the compiler Drivine had before did (liberation-data/drivine-python#468). Each value returned
-    # is encoded again (oracleReencodeJson): a document updated in place comes back as OSON version 2, which
-    # python-oracledb's thin mode can't read (oracle/python-oracledb#622, liberation-data/drivine-cypher-spec#165),
-    # as the compiler Drivine had before encoded it again too.
+    # Each value a statement returns as its text in Oracle's extended JSON: a read's rows a CLOB each
+    # (oracleReadsAsText), a write's all in one row (oracleRowsAsText), as Drivine for TypeScript asks. Oracle keeps a
+    # document updated in place as OSON version 2, which python-oracledb's thin mode can't read (DPY-3021,
+    # oracle/python-oracledb#622); encoded again (oracleReencodeJson) it still came back so on Oracle 23.26.4, and a
+    # write that returned it failed after it was kept (#609). Text the driver never decodes. Each value is still
+    # encoded again, so the text is of a document made anew.
     written_graph: dict[str, Any] = {
         "name": graph,
         "nullsEqualStored": nulls_equal_stored,
         "eraStored": era_stored,
         "oracleReencodeJson": True,
+        "oracleRowsAsText": True,
+        "oracleReadsAsText": True,
     }
     if indexed_properties:
         written_graph["indexedProperties"] = [[label, key] for label, key in indexed_properties]

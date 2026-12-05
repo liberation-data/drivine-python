@@ -1,8 +1,10 @@
 """
 #609: on Oracle 23.26.4 a node updated in place is held as OSON version 2, which python-oracledb's thin mode can't read
 (DPY-3021, oracle/python-oracledb#622), and encoded again it can still come back so. A compiled Cypher statement that
-returned such a node failed, a read and a write alike, and a write had been kept by the time its rows failed. Its rows
-are now text the driver never decodes (oracleReadsAsText, oracleRowsAsText). On 23.26.3, the image the suite pins,
+returned such a node failed, a read and a write alike, and a write had been kept by the time its rows failed; so did a
+save under NullPolicy.CLEAR, and update(), of a node with a property bag or open labels, which read what it holds first.
+Its rows, and what it holds, are now text the driver never decodes (oracleReadsAsText, oracleRowsAsText, and the held
+properties as extended JSON). On 23.26.3, the image the suite pins,
 every case here passed before too: run it on 23.26.4 with ORACLE_TEST_IMAGE=gvenzl/oracle-free:23-faststart.
 """
 
@@ -10,9 +12,10 @@ from typing import Any
 
 import pytest
 
-from drivine import CursorSpecification, PersistenceManager, QuerySpecification
+from drivine import CursorSpecification, NullPolicy, PersistenceManager, QuerySpecification, StatelessGraphObjectManager
 from drivine.query.statement import cypher_statement
 from tests.integration.oracle.oracle_seed import ON_ORACLE
+from tests.models import Badge
 
 pytestmark = [ON_ORACLE]
 
@@ -89,3 +92,41 @@ async def test_a_merge_returns_a_node_it_found_updated_in_place(pm: PersistenceM
             [held[i]]
         )
     assert await pm.query(spec("MATCH (n:CyInPlace) RETURN count(n)")) == [COUNT]
+
+
+async def badge_updated_in_place(gom: StatelessGraphObjectManager, pm: PersistenceManager) -> None:
+    """A Badge, two bags and open labels, saved, then updated in place by a Cypher SET and a save of a bag."""
+    await pm.query(spec("MATCH (n:Badge) DETACH DELETE n"))
+    await gom.save(Badge(uuid="b1", name="Ada", metadata={"a": 1, "b": 2.5}, extras={"x": 1, "y": 2}, kinds=["Kept"]))
+    await pm.query(spec("MATCH (n:Badge {uuid: 'b1'}) SET n.name = 'Grace', n.since = date('2024-01-01')"))
+    loaded = await gom.load(Badge, "b1")
+    assert loaded is not None
+    loaded.metadata = {**loaded.metadata, "c": 3}
+    await gom.save(loaded)
+
+
+async def test_a_clear_save_reads_what_a_node_updated_in_place_holds(gom: StatelessGraphObjectManager, pm):
+    await badge_updated_in_place(gom, pm)
+    loaded = await gom.load(Badge, "b1")
+    assert loaded is not None
+    loaded.metadata = {"a": 1}
+    loaded.extras = {"y": 2}
+    loaded.kinds = []
+    await gom.save(loaded, null_policy=NullPolicy.CLEAR)
+    saved = await gom.load(Badge, "b1")
+    assert saved is not None
+    assert (saved.name, saved.metadata, saved.extras, saved.kinds) == ("Grace", {"a": 1}, {"y": 2}, [])
+
+
+async def test_an_update_reads_what_a_node_updated_in_place_holds(gom: StatelessGraphObjectManager, pm):
+    await badge_updated_in_place(gom, pm)
+
+    def change(badge: Badge) -> Badge:
+        badge.metadata = {"b": 2.5}
+        badge.kinds = ["Other"]
+        return badge
+
+    await gom.update(Badge, "b1", change)
+    saved = await gom.load(Badge, "b1")
+    assert saved is not None
+    assert (saved.name, saved.metadata, saved.extras, saved.kinds) == ("Grace", {"b": 2.5}, {"x": 1, "y": 2}, ["Other"])

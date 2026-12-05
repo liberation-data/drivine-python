@@ -23,7 +23,11 @@ PREFIX = "__drivine.lower."
 
 
 def of(property: str) -> str:
-    """The property the copy of `property`, a stored name, is stored under."""
+    """
+    The property the copy of `property`, a stored name, is stored under. The name is the one after `GraphProperty`, not
+    as a SQL store's layout holds it: the copy of `$mail`, held as `$$mail`, is `__drivine.lower.$mail`
+    (drivine-cypher-spec#355).
+    """
     return f"{PREFIX}{property}"
 
 

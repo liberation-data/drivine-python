@@ -211,8 +211,8 @@ async def test_a_dollar_named_case_insensitive_property_is_found_ignoring_case(
     gom: StatelessGraphObjectManager, pm: PersistenceManager
 ):
     await gom.save(CaseHeld(id="c1", mail="A@X.com"))
-    # The query DSL's filter on SQLite is the shared module's fragment, which reads the property as the layout holds
-    # it, `$$mail` (drivine-cypher-spec#235).
+    # The query DSL's filter on each SQL store is the shared module's fragment, which reads the property as the layout
+    # holds it, `$$mail` (drivine-cypher-spec#235).
     found = [it.id for it in await gom.load_all(CaseHeld, where=refs(CaseHeld).mail.eq_ignore_case("a@x.COM"))]
     assert found == ["c1"]
 

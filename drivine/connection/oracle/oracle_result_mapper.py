@@ -22,7 +22,8 @@ class OracleResultMapper:
 
     A column named `<name>:json` holds JSON as text, which is parsed and named `<name>`: a PL/SQL block returns its
     JSON that way, as a returned result set with a JSON column gives only its prefetched rows in thin mode
-    (oracle/node-oracledb#1795). A JSON number comes back as a Decimal, and is given as an int or a float.
+    (oracle/node-oracledb#1795), and the held properties are read so, as python-oracledb can't read every document
+    (#609). A JSON number comes back as a Decimal, and is given as an int or a float.
     """
 
     def map_query_results(
@@ -62,8 +63,8 @@ class OracleResultMapper:
             record: dict[str, Any] = {}
             for column, value in zip(columns, row, strict=True):
                 if column.endswith(_JSON_SUFFIX):
-                    # In the store layout (see value_layout).
-                    record[column[: -len(_JSON_SUFFIX)]] = None if value is None else value_layout.read(value)
+                    # In the store layout (see value_layout), its floats as Oracle's extended JSON marks them.
+                    record[column[: -len(_JSON_SUFFIX)]] = None if value is None else read_text(value)
                 else:
                     record[column] = value_layout.read_value(_native(value)) if layout else _native(value)
             results.append(next(iter(record.values())) if len(record) == 1 else record)

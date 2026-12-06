@@ -19,6 +19,7 @@ from drivine.backend.oracle.oracle_stored_functions import (
     temporal_arithmetic_name,
     temporal_key_name,
 )
+from drivine.backend.sql.missing_store_function import missing_list_text
 from drivine.backend.sql.sql_graph import DEFAULT_GRAPH
 from drivine.connection.connection import Connection
 from drivine.connection.oracle.oracle_cursor import OracleCursor
@@ -83,7 +84,11 @@ class OracleConnection(Connection):
             bindable = await self._bindable(compiled.parameters, cursor)
             statement = _apart(compiled.statement, bindable)
             _prepare(cursor, statement, sql is not finalized)
-            await cursor.execute(statement, bindable, fetch_lobs=False)
+            try:
+                await cursor.execute(statement, bindable, fetch_lobs=False)
+            except Exception as error:
+                self._raise_missing(error, sql is not finalized)
+                raise
             if cursor.description is None and _BLOCK.match(compiled.statement):
                 implicit = _implicit_results(cursor)
                 cursor.close()
@@ -116,10 +121,24 @@ class OracleConnection(Connection):
         bindable = await self._bindable(compiled.parameters, cursor)
         statement = _apart(compiled.statement, bindable)
         _prepare(cursor, statement, sql is not finalized)
-        await cursor.execute(statement, bindable, fetch_lobs=False)
+        try:
+            await cursor.execute(statement, bindable, fetch_lobs=False)
+        except Exception as error:
+            self._raise_missing(error, sql is not finalized)
+            raise
         return OracleCursor(
             finalized, cursor, self.result_mapper, finalized.store_layout, compiled=sql is not finalized
         )
+
+    def _raise_missing(self, error: Exception, compiled: bool) -> None:
+        """
+        Raises what says to ensure the graph where `error`, of a compiled statement, is the store's for a function the
+        graph's store doesn't have, where the probes didn't find it missing: see missing_store_function. Returns for any
+        other failure, raised as it is.
+        """
+        missing = missing_list_text(error, self.graph) if compiled else None
+        if missing is not None:
+            raise missing from error
 
     async def _compiled(self, finalized: QuerySpecification[T]) -> QuerySpecification[T]:
         """
@@ -145,10 +164,17 @@ class OracleConnection(Connection):
         # Each is asked of apart: a store an earlier version made may have the one and not the others.
         nulls_equal = not compiled.calls_stored_nulls_equal or await self._calls_nulls_equal()
         era = not compiled.calls_stored_era or await self._calls_era()
-        if nulls_equal and era:
+        arithmetic = not compiled.calls_stored_temporal_arithmetic or await self._calls("temporal_arithmetic")
+        if nulls_equal and era and arithmetic:
             return sql
         return cypher_compiled(
-            finalized, "ORACLE", self.graph, nulls_equal_stored=nulls_equal, era_stored=era, indexed_properties=indexed
+            finalized,
+            "ORACLE",
+            self.graph,
+            nulls_equal_stored=nulls_equal,
+            era_stored=era,
+            indexed_properties=indexed,
+            temporal_arithmetic_stored=arithmetic,
         )[0]
 
     async def _indexed(self) -> oracle_indexed_properties.IndexedProperties:

@@ -119,6 +119,32 @@ async def test_makes_a_graphs_tables_at_its_providers_first_connection_whatever_
     await pm.execute(QuerySpecification[Any](f"DROP TABLE {name}_edge, {name}_node, {name}_schema CASCADE"))
 
 
+async def test_a_store_an_earlier_layout_made_gains_what_it_lacks_at_its_providers_first_connection(
+    pm: PersistenceManager, registry: DatabaseRegistry, factory: PersistenceManagerFactory
+):
+    # A store made at drivine:16 has no <graph>_list_text, which toString() of a list of open kind calls since
+    # drivine:17 (drivine-cypher-spec#346): a provider's first connection finds the old version and makes it.
+    name = "pgstore_layout16"
+    drop = f"DROP TABLE IF EXISTS {name}_edge, {name}_node, {name}_schema CASCADE"
+    await pm.execute(QuerySpecification[Any](drop))
+    await pm.execute(QuerySpecification[Any](PostgresGraph(name).ensuring))
+    await pm.execute(QuerySpecification[Any](f"DROP FUNCTION {name}_list_text(jsonb)"))
+    await pm.execute(QuerySpecification[Any](f"COMMENT ON TABLE {name}_node IS 'drivine:16'"))
+    if registry.registered("postgres_layout16") is None:
+        properties = dataclasses.replace(ConnectionProperties.from_env("postgres"), default_graph_path=name)
+        registry.builder().with_properties(properties).register("postgres_layout16")
+    old = factory.get("postgres_layout16")
+    rows = await old.query(
+        QuerySpecification[Any](cypher_statement("CREATE (n:PgStoreOld {l: [1, 2]}) RETURN toString(n.l) AS text"))
+    )
+    assert rows == ["[1, 2]"]
+    comment = await pm.get_one(
+        QuerySpecification[Any](f"SELECT obj_description(to_regclass('{name}_node'), 'pg_class') AS version")
+    )
+    assert comment["version"] == PostgresGraph.version()
+    await pm.execute(QuerySpecification[Any](drop))
+
+
 async def test_makes_a_graphs_tables_when_its_managers_first_statement_is_a_batch_in_a_transaction_of_its_own(
     pm: PersistenceManager, registry: DatabaseRegistry, factory: PersistenceManagerFactory
 ):
@@ -404,6 +430,50 @@ async def test_a_user_who_may_only_read_the_graphs_tables_reads_them_with_cypher
             .query(QuerySpecification[Any](cypher_statement("MATCH (n:Reader) RETURN n.id")))
         )
         assert found == ["r1"]
+    finally:
+        await owner.close()
+        await reader.close()
+        await pm.execute(QuerySpecification[Any](drop))
+        await pm.execute(QuerySpecification[Any](f"DROP ROLE IF EXISTS {role}"))
+
+
+async def test_a_user_who_may_only_read_a_store_an_earlier_layout_made_is_told_to_have_the_graph_ensured(
+    pm: PersistenceManager,
+):
+    # A store made at drivine:16 has no <graph>_list_text, which toString() of a list of open kind calls since
+    # drivine:17 (drivine-cypher-spec#346), and a user who may only read it can't make it: the statement fails saying
+    # what to do, not with the store's undefined function.
+    name, role = "pgstore_old_reader", f"drivine_reader_{uuid.uuid4().hex[:8]}"
+    drop = f"DROP TABLE IF EXISTS {name}_edge, {name}_node, {name}_schema CASCADE"
+    await pm.execute(QuerySpecification[Any](drop))
+    owner = DatabaseRegistry()
+    properties = dataclasses.replace(ConnectionProperties.from_env("postgres"), default_graph_path=name)
+    owner.builder().with_properties(properties).register("owner")
+    reader = DatabaseRegistry()
+    reader.builder().with_properties(dataclasses.replace(properties, user_name=role, password="reader")).register(
+        "reader"
+    )
+    try:
+        await (
+            PersistenceManagerFactory(owner)
+            .get("owner")
+            .execute(QuerySpecification[Any](cypher_statement("CREATE (:PgStore:Old {id: 'o1', l: [1, 2]})")))
+        )
+        await pm.execute(QuerySpecification[Any](f"DROP FUNCTION {name}_list_text(jsonb)"))
+        await pm.execute(QuerySpecification[Any](f"COMMENT ON TABLE {name}_node IS 'drivine:16'"))
+        await pm.execute(QuerySpecification[Any](f"CREATE ROLE {role} LOGIN PASSWORD 'reader'"))
+        await pm.execute(QuerySpecification[Any](f"GRANT SELECT ON {name}_node, {name}_edge, {name}_schema TO {role}"))
+        reading = PersistenceManagerFactory(reader).get("reader")
+        # Statements that call no new function still read the store.
+        assert await reading.query(QuerySpecification[Any](cypher_statement("MATCH (n:Old) RETURN n.id"))) == ["o1"]
+        with pytest.raises(DrivineError) as failed:
+            await reading.query(QuerySpecification[Any](cypher_statement("MATCH (n:Old) RETURN toString(n.l)")))
+        assert str(failed.value) == (
+            f"The graph '{name}' needs ensuring by a user with DDL rights: its function {name}_list_text, which "
+            "toString() of a list calls, is missing (it came with the store layout drivine:17) - see "
+            "https://drivine.org/store-layout/17/"
+        )
+        assert getattr(failed.value.root_cause, "__cause__", None) is not None
     finally:
         await owner.close()
         await reader.close()

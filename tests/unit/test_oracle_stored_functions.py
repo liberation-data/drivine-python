@@ -223,13 +223,15 @@ async def test_a_cursor_is_compiled_to_call_the_function_where_the_session_may_a
     found = Session("found")
     await OracleConnection(found, None, "s", g, "db|me").open_cursor(CursorSpecification[Any](cypher_statement(read)))
     (opened,) = found.statements
-    assert f"{g}_nulls_equal(" in opened and not opened.startswith("WITH\nFUNCTION"), opened
+    # The read declares cy_values_equal, which compares the lists' numbers by value (drivine-cypher-spec#315), and not
+    # cy_nulls_equal, as it calls the graph's.
+    assert f"{g}_nulls_equal(" in opened and "FUNCTION cy_nulls_equal(" not in opened, opened
     absent = Session(904)
     await OracleConnection(absent, None, "s", a_graph(), "db|me").open_cursor(
         CursorSpecification[Any](cypher_statement(read))
     )
     (declared,) = absent.statements
-    assert declared.startswith("WITH\nFUNCTION") and "cy_nulls_equal(" in declared, declared
+    assert declared.startswith("WITH\nFUNCTION") and "FUNCTION cy_nulls_equal(" in declared, declared
 
 
 class SyncCursor(Cursor):

@@ -6,6 +6,7 @@ import time
 from collections.abc import Callable
 from typing import ClassVar, Literal
 
+from drivine.backend.sql.missing_store_function import list_text_name
 from drivine.backend.store_statements import store_statements
 from drivine.drivine_error import DrivineError
 
@@ -87,7 +88,7 @@ class OracleStoredFunctions:
 
     Asked only by a statement that would call one (see `OracleConnection`), which calls the function to find out:
     `<graph>_nulls_equal` by `check`, `<graph>_era`, `<graph>_era_date` and `<graph>_temporal_key` together by
-    `era_check`, and `<graph>_temporal_arith` by `temporal_arithmetic_check`. A session that may call it is remembered
+    `era_check`, and `<graph>_temporal_arith` and `<graph>_list_text` together by `temporal_arithmetic_check`. A session that may call it is remembered
     for the function, the database, its user and the graph, for as long as the process runs: a function dropped after
     that is not noticed, and a statement that calls it fails until the process restarts. One that may not is remembered
     for ABSENT_FOR seconds, or until the graph is ensured in this process (see `ensured`), so a store without the
@@ -131,8 +132,9 @@ class OracleStoredFunctions:
     @classmethod
     def temporal_arithmetic_check(cls, graph: str) -> str:
         """
-        The query that tells whether a session may call the graph `graph`'s `<graph>_temporal_arith`: the shared
-        module's probe, which calls it. Asked of apart, as a store made by a version before it has the others.
+        The query that tells whether a session may call the graph `graph`'s `<graph>_temporal_arith`, and its
+        `<graph>_list_text`, which the compiler calls on the same flag: the shared module's probe, which calls both.
+        Asked of apart, as a store made by a version before them has the others.
         """
         return _probe(graph, "temporalArithmeticStored")
 
@@ -211,7 +213,8 @@ def named(graph: str, function: StoredFunction) -> str:
     if function == "era":
         return f"{era_name(graph)}, {era_date_name(graph)} and {temporal_key_name(graph)}"
     if function == "temporal_arithmetic":
-        return temporal_arithmetic_name(graph)
+        # The probe calls both, as the compiler calls both or neither: either may be the one missing.
+        return f"{temporal_arithmetic_name(graph)} or {list_text_name(graph)}"
     return nulls_equal_name(graph)
 
 
@@ -229,9 +232,13 @@ _ERA_LOST = (
 
 _TEMPORAL_ARITHMETIC_LOST = (
     "Until the graph is ensured by such a user, an order of the query DSL by arithmetic of a property's value is "
-    "refused."
+    "refused, and a Cypher statement works out temporal arithmetic, and toString() of a list, without the store's "
+    "functions, where arithmetic on a temporal value read from the store, of a kind the statement doesn't know, fails."
 )
-"""What a statement loses where the session may not call `<graph>_temporal_arith`."""
+"""
+What a statement loses where the session may not call `<graph>_temporal_arith`, or `<graph>_list_text`, which the same
+probe calls (the compiler's `temporalArithmeticStored` gates both).
+"""
 
 _LOST: dict[StoredFunction, str] = {
     "nulls_equal": _NULLS_EQUAL_LOST,

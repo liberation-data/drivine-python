@@ -117,9 +117,13 @@ async def test_the_temporal_arithmetic_is_asked_of_apart_from_the_others_and_war
         assert not await arithmetic._calls("temporal_arithmetic")
     assert len(session.checks) == 4
     assert f"{g}_temporal_arith('+', JSON(" in session.checks[2]
-    warned = [it.getMessage() for it in caplog.records if f"has no function {g}_temporal_arith," in it.getMessage()]
+    # The probe calls <graph>_list_text too, which a store made before the layout drivine:17 lacks: the warning names
+    # it.
+    names = f"has no function {g}_temporal_arith or {g}_list_text,"
+    warned = [it.getMessage() for it in caplog.records if names in it.getMessage()]
     assert len(warned) == 1, caplog.records
     assert "an order of the query DSL by arithmetic of a property's value is refused" in warned[0]
+    assert "toString() of a list" in warned[0]
 
 
 async def test_one_is_refused_naming_each_of_the_graphs_era_functions_where_it_calls_them_and_the_session_may_not():

@@ -98,8 +98,9 @@ Beside the tables an Oracle graph is made with functions: `<graph>_nulls_equal`,
 compares two lists or maps that may hold a null (see
 [Cypher on Postgres, Oracle and SQLite](04-statements.md#cypher-on-postgres-oracle-and-sqlite)), `<graph>_era` and
 `<graph>_era_date`, by which it renumbers a year before 1 between Cypher's numbering and Oracle's as it reads and writes
-a date or a moment, and `<graph>_temporal_arith`, which works out `+`, `-`, `*` and `/` of a temporal value read from
-the store. drivine4j and Drivine for TypeScript make them byte for byte alike. Making them takes
+a date or a moment, `<graph>_temporal_arith`, which works out `+`, `-`, `*` and `/` of a temporal value read from
+the store, and `<graph>_list_text`, by which `toString()` writes a list whose kind the statement leaves open, such as a
+property's, as Neo4j writes it (`[1, a]`). drivine4j and Drivine for TypeScript make them byte for byte alike. Making them takes
 `CREATE PROCEDURE`, which the `RESOURCE` role grants, as well as the `CREATE TABLE` the tables take. A store an earlier
 version made gains those it lacks the next time a pool first connects to the graph. Where the user that makes the graph
 may not make a function, the graph is made without them, and Drivine logs a warning once for the graph when a statement
@@ -107,7 +108,10 @@ would call one, and looks for it again a minute later. Until then, without `<gra
 writes, or the step of a `reduce`, compares two lists or maps that hold a null and differ as JSON as false, where Cypher
 may give null (`a = b`, of `[null] AS a, [1] AS b`), and a read declares the function itself. Without the era
 functions, a statement gives the same rows, renumbering a year inline, but Oracle takes longer to plan one of temporal
-arithmetic: seconds, and over a minute for a moment two `CALL`s deep. A statement of the query DSL that would call one
+arithmetic: seconds, and over a minute for a moment two `CALL`s deep. Without `<graph>_temporal_arith` or
+`<graph>_list_text`, which are looked for together, a statement works temporal arithmetic out, and writes a list's text,
+inline, but arithmetic on a temporal value read from the store, of a kind the statement doesn't know, fails by name
+([drivine4j#418](https://github.com/liberation-data/drivine4j/issues/418)). A statement of the query DSL that would call one
 the session may not call (a comparison of a list or a map that holds a null with another, or an order by arithmetic of
 a property, which may hold a date) is refused with a `DrivineError` that names it, where compiled Cypher is compiled
 again without a comparison's function.
@@ -193,7 +197,10 @@ DATABASE_DEFAULT_GRAPH_PATH=drivine   # names the graph's tables; this is the de
 The graph's name names tables, so it is letters, digits and underscores, begins with a letter, and is at most 49
 characters; Postgres folds it to lower case. The tables are made on the first connection when they aren't there, as on
 Oracle, whatever is sent first: Cypher or SQL through the persistence manager, a statement of the object manager, or a
-schema change. A user who may read the tables but not make them works once they are made. Postgres is a graph store
+schema change. A user who may read the tables but not make them works once they are made. A store an earlier version
+made is brought up to date as a pool first connects, by a user who may make tables and functions: until then a user who
+may only read it gets a `DrivineError` from `toString()` of a list, naming `<graph>_list_text`, the function that came
+with store layout `drivine:17` (see [drivine.org/store-layout/17](https://drivine.org/store-layout/17/)). Postgres is a graph store
 like the others, so a schema catalog that names no database applies to it too, and makes its indexes at startup.
 
 **How a graph is stored.** drivine4j's store, byte for byte, so the JVM, Node and Python read and write one graph:

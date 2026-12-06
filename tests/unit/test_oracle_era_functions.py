@@ -22,7 +22,10 @@ from drivine.backend.oracle.oracle_stored_functions import (
 )
 from drivine.connection.oracle.oracle_connection import OracleConnection
 from drivine.connection.oracle.oracle_spec_compiler import OracleSpecCompiler
+from drivine.cursor.cursor_specification import CursorSpecification
 from drivine.cypher.cypher_specification import cypher_compiled
+from drivine.drivine_error import DrivineError
+from drivine.sync.connection.oracle.oracle_connection import OracleConnection as SyncOracleConnection
 from tests.unit.test_oracle_stored_functions import ora
 
 pytestmark = pytest.mark.usefixtures("no_labelled_indexes")
@@ -173,13 +176,14 @@ async def test_a_statement_is_compiled_again_to_call_only_the_functions_the_sess
     now, nulls_equal: int | str, era: int | str
 ):
     g = a_graph()
-    session = Session(nulls_equal=(nulls_equal,), era=(era,))
+    # It calls <graph>_list_text too, which the session may call here.
+    session = Session(nulls_equal=(nulls_equal,), era=(era,), temporal_arithmetic=("found",))
     await connection(session, g).query(QuerySpecification[Any](cypher_statement(WRITE)))
     (written,) = session.statements
     assert (f"{g}_nulls_equal(" in written) == (nulls_equal == "found"), written
     assert (f"{g}_era(" in written and f"{g}_era_date(" in written) == (era == "found"), written
     assert ("_era" in written) == (era == "found"), written
-    assert len(session.checks) == 2
+    assert len(session.checks) == 3
     # As compiled with what the session may call, its parameters bound as OracleConnection binds them.
     sql, _ = cypher_compiled(
         QuerySpecification[Any](cypher_statement(WRITE)).finalized_copy("SQL"),
@@ -203,3 +207,101 @@ async def test_the_graph_ensured_has_every_session_ask_again_of_the_era_function
     assert not await connection(asked, g)._calls_era()
     OracleGraph(g).ensured()
     assert await connection(asked, g)._calls_era()
+
+
+@pytest.mark.parametrize("arithmetic", ["found", 904])
+async def test_a_statement_that_writes_a_lists_text_calls_the_graphs_function_only_where_the_session_may(
+    now, arithmetic: int | str
+):
+    # toString() of a list of open kind calls <graph>_list_text, which the compiler's temporalArithmeticStored gates, as
+    # it does <graph>_temporal_arith: a store ensured before drivine-cypher-spec#346, or by a user who may not make a
+    # function, has it compiled again to call neither, as drivine4j's CypherCompile.oracle does.
+    g = a_graph()
+    session = Session(temporal_arithmetic=(arithmetic,))
+    await connection(session, g).query(QuerySpecification[Any](cypher_statement("MATCH (n) RETURN toString(n.l)")))
+    (written,) = session.statements
+    assert (f"{g}_list_text(" in written) == (arithmetic == "found"), written
+    assert session.checks == [OracleStoredFunctions.temporal_arithmetic_check(g)]
+    assert f"{g}_list_text(JSON('[1]'))" in session.checks[0]
+
+
+class Dropped(Session):
+    """A session whose temporal arithmetic probe finds the functions, and whose statements fail as `<graph>_list_text`
+    dropped after it does: the store's own ORA-00904, naming the function in capitals as Oracle writes it."""
+
+    def __init__(self, graph: str) -> None:
+        super().__init__(temporal_arithmetic=("found",))
+        self.graph = graph
+
+    def cursor(self) -> Cursor:
+        session = self
+
+        class Failing(Cursor):
+            async def execute(self, statement: str, parameters: Any = None, **_: Any) -> None:
+                await super().execute(statement, parameters)
+                if statement not in session.checks:
+                    message = f'ORA-00904: "{session.graph.upper()}_LIST_TEXT": invalid identifier'
+                    error = oracledb.DatabaseError(type("Detail", (), {"code": 904, "message": message})())
+                    error.args = (message,)
+                    raise error
+
+        return Failing(self)
+
+
+async def test_a_compiled_statement_that_finds_the_lists_text_function_missing_says_to_ensure_the_graph(now):
+    # The probe found it, and it was dropped after: a query and a cursor fail saying what to do, the store's error kept
+    # as the cause. A statement that is not Cypher, which Drivine didn't compile, fails with the store's own error.
+    g = a_graph()
+    read = "MATCH (n) RETURN toString(n.l)"
+    missing = (
+        f"needs ensuring by a user with DDL rights: its function {g}_list_text, which toString\\(\\) of a list calls"
+    )
+    with pytest.raises(DrivineError, match=missing) as failed:
+        await connection(Dropped(g), g).query(QuerySpecification[Any](cypher_statement(read)))
+    assert isinstance(failed.value.__cause__, oracledb.DatabaseError)
+    with pytest.raises(DrivineError, match="store-layout/17"):
+        await connection(Dropped(g), g).open_cursor(CursorSpecification[Any](cypher_statement(read)))
+    with pytest.raises(oracledb.DatabaseError):
+        await connection(Dropped(g), g).query(QuerySpecification[Any](f"SELECT {g}_list_text(v) FROM t"))
+
+
+class SyncDropped(Dropped):
+    """`Dropped`, through the sync API's cursor."""
+
+    def cursor(self) -> Cursor:
+        session = self
+
+        class SyncFailing(Cursor):
+            def execute(self, statement: str, parameters: Any = None, **_: Any) -> None:  # type: ignore[override]
+                session.run.append(statement)
+                if statement in session.checks:
+                    session.outcomes["temporal_arithmetic"].pop(0)
+                    self.description = [("R",)]
+                    return
+                message = f'ORA-00904: "{session.graph.upper()}_LIST_TEXT": invalid identifier'
+                error = oracledb.DatabaseError(type("Detail", (), {"code": 904, "message": message})())
+                error.args = (message,)
+                raise error
+
+            def fetchall(self) -> list[Any]:  # type: ignore[override]
+                return [(1,)] if self.description else []
+
+        return SyncFailing(self)
+
+
+def test_the_sync_api_says_to_ensure_the_graph_where_a_compiled_statement_finds_the_lists_text_function_missing(now):
+    g = a_graph()
+    read = "MATCH (n) RETURN toString(n.l)"
+    with pytest.raises(DrivineError, match="store-layout/17") as failed:
+        SyncOracleConnection(SyncDropped(g), None, "s", g, "db|me").query(
+            QuerySpecification[Any](cypher_statement(read))
+        )
+    assert isinstance(failed.value.__cause__, oracledb.DatabaseError)
+    with pytest.raises(DrivineError, match="store-layout/17"):
+        SyncOracleConnection(SyncDropped(g), None, "s", g, "db|me").open_cursor(
+            CursorSpecification[Any](cypher_statement(read))
+        )
+    with pytest.raises(oracledb.DatabaseError):
+        SyncOracleConnection(SyncDropped(g), None, "s", g, "db|me").query(
+            QuerySpecification[Any](f"SELECT {g}_list_text(v) FROM t")
+        )

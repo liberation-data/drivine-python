@@ -7,16 +7,16 @@ TypeScript run them, so all three compare, add, order, round, match and work out
 them. drivine-python registers the rest itself (see sqlite_functions): the write plan, deletes, lowercased copies,
 similarity, a statement's procedure, and the string and math functions the module leaves to each library.
 
-Loaded into each connection as it opens, into apsw's own SQLite, the one the process binds it to. Its host version must
+Loaded into each connection as it opens, into apsw's own SQLite, the one the process binds it to. The library keeps
+itself loaded once its runtime starts (the module's README, "Kept loaded"), so SQLite's close of a connection never
+unmaps it under the runtime's own threads, and every connection's load finds the one runtime. Its host version must
 be this library's, and its module version the compiler's, so a statement compiled by one module never runs against
 another's functions.
 """
 
 from __future__ import annotations
 
-import ctypes
 import importlib.metadata
-import threading
 from typing import Any
 
 import apsw
@@ -26,27 +26,10 @@ from drivine.drivine_error import DrivineError
 ENTRY = "sqlite3_drivinecypher_init"
 """The extension's entry point in the module's library."""
 
-HOST_VERSION = 3
+HOST_VERSION = 5
 """The version of the host functions' forms compiled SQL expects: the module's `SqliteFunctions.HOST_VERSION`."""
 
 PACKAGE = "drivine-cypher-compiler"
-
-_held: Any = None
-_holding = threading.Lock()
-
-
-def _hold(path: str) -> None:
-    """
-    Opens the module's library once for the process, and keeps it open. SQLite closes an extension's library with the
-    connection that loaded it, and the module's Kotlin/Native runtime keeps threads of its own (its collector's) running
-    the library's code: closed under them, the process faults, and loaded again, it starts another runtime. Held open
-    here, SQLite's close leaves it loaded, and every connection's load finds the one runtime.
-    """
-    global _held
-    if _held is None:
-        with _holding:
-            if _held is None:
-                _held = ctypes.CDLL(path)
 
 
 def load(connection: apsw.Connection) -> None:
@@ -60,7 +43,6 @@ def load(connection: apsw.Connection) -> None:
 
         raise DrivineError(not_installed("SQLITE")) from error
     path = drivine_cypher_compiler.library_path()
-    _hold(path)
     connection.enable_load_extension(True)
     try:
         connection.load_extension(path, ENTRY)

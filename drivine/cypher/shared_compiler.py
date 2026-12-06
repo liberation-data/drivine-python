@@ -123,10 +123,12 @@ def compile_cypher(
     nulls_equal_stored: bool = True,
     era_stored: bool = True,
     indexed_properties: Iterable[tuple[str, str]] = (),
+    temporal_arithmetic_stored: bool = True,
 ) -> CompiledCypher:
     """
     The statement compiled to the store's SQL over the graph's tables, with the values its parameters are bound to. On
-    Oracle `nulls_equal_stored` and `era_stored` say whether it may call the functions the graph is made with, and
+    Oracle `nulls_equal_stored`, `era_stored` and `temporal_arithmetic_stored` say whether it may call the functions the
+    graph is made with, and
     `indexed_properties`, each a label and a property, are the labelled indexes a key equality may be read through (see
     oracle_indexed_properties). A statement the compiler refuses is a DrivineError with the compiler's message, as the
     spec's refusals pin it.
@@ -134,7 +136,14 @@ def compile_cypher(
     request = json.dumps(
         {
             "store": store.lower(),
-            "graph": _graph(store, graph, nulls_equal_stored, era_stored, sorted(set(indexed_properties))),
+            "graph": _graph(
+                store,
+                graph,
+                nulls_equal_stored,
+                era_stored,
+                sorted(set(indexed_properties)),
+                temporal_arithmetic_stored=temporal_arithmetic_stored,
+            ),
             "cypher": cypher,
             "parameters": written(parameters),
         },
@@ -158,6 +167,7 @@ def compile_cypher(
         setup=tuple(answer.get("setup") or ()),
         calls_stored_nulls_equal=bool(stored.get("nullsEqual", False)),
         calls_stored_era=bool(stored.get("era", False)),
+        calls_stored_temporal_arithmetic=bool(stored.get("temporalArithmetic", False)),
         non_finite=bool(answer.get("nonFinite", False)),
     )
 
@@ -503,6 +513,7 @@ def _graph(
     nulls_equal_stored: bool,
     era_stored: bool,
     indexed_properties: Sequence[tuple[str, str]] = (),
+    temporal_arithmetic_stored: bool = True,
 ) -> dict[str, Any]:
     """
     The graph as the request has it: Oracle's options only on Oracle, where they mean something. `indexed_properties`,
@@ -522,6 +533,7 @@ def _graph(
         "name": graph,
         "nullsEqualStored": nulls_equal_stored,
         "eraStored": era_stored,
+        "temporalArithmeticStored": temporal_arithmetic_stored,
         "oracleReencodeJson": True,
         "oracleRowsAsText": True,
         "oracleReadsAsText": True,

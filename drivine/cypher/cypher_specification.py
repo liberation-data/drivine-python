@@ -23,13 +23,15 @@ def cypher_compiled(
     nulls_equal_stored: bool = True,
     era_stored: bool = True,
     indexed_properties: Iterable[tuple[str, str]] = (),
+    temporal_arithmetic_stored: bool = True,
 ) -> tuple[QuerySpecification[T], CompiledCypher | None]:
     """
     The specification, with a Cypher statement compiled to the store's SQL over the graph's tables by the shared
     compiler (see shared_compiler), so a statement written for a graph engine runs here and gives the same rows;
     anything else as it is. Then the compiled statement, where it was compiled, whose `setup` readies it, each run first
-    with no parameters (see CompiledCypher). On Oracle `nulls_equal_stored` and `era_stored` say whether it may call the
-    functions the graph is made with, its stored `nulls_equal` and `era`: the compiler says which it calls; and
+    with no parameters (see CompiledCypher). On Oracle `nulls_equal_stored`, `era_stored` and
+    `temporal_arithmetic_stored` say whether it may call the functions the graph is made with, its stored
+    `nulls_equal`, `era`, and `temporal_arith` and `list_text`: the compiler says which it calls; and
     `indexed_properties` are the labelled indexes a key equality may be read through.
     """
     statement = spec.statement
@@ -40,7 +42,14 @@ def cypher_compiled(
     parameters: Mapping[str, Any] = spec.parameters if isinstance(spec.parameters, Mapping) else {}
     try:
         compiled = compile_cypher(
-            statement.text, drained(parameters), store, graph, nulls_equal_stored, era_stored, indexed_properties
+            statement.text,
+            drained(parameters),
+            store,
+            graph,
+            nulls_equal_stored,
+            era_stored,
+            indexed_properties,
+            temporal_arithmetic_stored=temporal_arithmetic_stored,
         )
     except DrivineError as error:
         if error.spec is None:

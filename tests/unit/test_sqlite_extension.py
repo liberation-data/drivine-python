@@ -23,12 +23,12 @@ def test_a_connection_is_given_the_modules_functions_of_this_librarys_host_versi
 
 
 def test_the_library_stays_loaded_once_a_connection_that_loaded_it_closes():
-    # SQLite closes an extension's library with the connection: held open, the module's runtime outlives it.
+    # SQLite closes an extension's library with the connection: the library keeps itself loaded, so its runtime
+    # outlives it.
     for _ in range(3):
         connection = apsw.Connection(":memory:")
         sqlite_extension.load(connection)
         connection.close()
-    assert sqlite_extension._held is not None  # pyright: ignore[reportPrivateUsage]
     connection = apsw.Connection(":memory:")
     try:
         sqlite_extension.load(connection)
@@ -41,7 +41,7 @@ def test_functions_of_another_host_version_are_refused(monkeypatch: pytest.Monke
     monkeypatch.setattr(sqlite_extension, "HOST_VERSION", sqlite_extension.HOST_VERSION + 1)
     connection = apsw.Connection(":memory:")
     try:
-        with pytest.raises(DrivineError, match="host version 3, and this Drivine's statements need 4"):
+        with pytest.raises(DrivineError, match="host version 5, and this Drivine's statements need 6"):
             sqlite_extension.load(connection)
     finally:
         connection.close()

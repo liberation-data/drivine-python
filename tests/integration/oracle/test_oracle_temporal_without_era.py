@@ -75,16 +75,17 @@ async def clear(pm: PersistenceManager) -> None:
 PROBED = {
     "A duration divided, and its seconds written",
     "Arithmetic on temporal values read from the store",
-    "Zoned kind in a list, and in a list of lists",
 }
 """
-The cases that call the graph's temporal arithmetic function, which dropping the era functions leaves invalid
-(ORA-06575): held until a statement is compiled to call it only where the session may (drivine-python#602).
+The cases that call the graph's temporal arithmetic function, which dropping the era functions leaves invalid: a
+statement is compiled to call none of it then (drivine-python#602), and arithmetic on a temporal value read from the
+store, of a kind the statement doesn't know, fails by name, as drivine4j holds it on Oracle
+(liberation-data/drivine4j#418).
 """
 
 
 PROBED_STEPS = {"A nanosecond past the microsecond": 16}
-"""A case that calls it in one step alone, counted from 1: that step is held, and the case's others run (#602)."""
+"""A case that works it out in one step alone, counted from 1: that step is held, and the case's others run (#418)."""
 
 
 @pytest.mark.parametrize("case", CASES, ids=[it.name for it in CASES])
@@ -97,7 +98,7 @@ async def test_temporal_without_era(without_era: PersistenceManager, case: Case)
         try:
             await run_case(without_era, "temporal.yaml", dataclasses.replace(case, steps=[case.steps[held - 1]]))
         except Exception as error:
-            assert "ORA-06575" in str(error), error
+            assert "drivine4j#418" in str(error), error
             return
         pytest.fail("The held step passes without the era functions: take out the hold")
     if case.name not in PROBED:
@@ -106,7 +107,7 @@ async def test_temporal_without_era(without_era: PersistenceManager, case: Case)
     try:
         await run_case(without_era, "temporal.yaml", case)
     except Exception:
-        pytest.xfail("the temporal arithmetic function is called where the session may not (#602)")
+        pytest.xfail("arithmetic on a temporal value read from the store fails without the function (drivine4j#418)")
     pytest.fail("A case calling the temporal arithmetic function passes without the era functions: take out the hold")
 
 

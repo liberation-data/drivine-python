@@ -29,6 +29,7 @@ from drivine import (
     QuerySpecification,
     transaction,
 )
+from drivine.cypher.shared_compiler import compile_cypher
 from drivine.model import stamps
 from drivine.query.statement import cypher_statement
 from tests.cypher.cypher_spec import load
@@ -1443,13 +1444,14 @@ async def test_a_date_or_a_moment_from_calendar_fields_an_expression_gives_fails
     ):
         try:
             differing.append(f"{cypher} gave {await cypher_pm.query(spec(cypher))}")
-        except Exception as e:  # noqa: BLE001
-            # Fails as it runs, as on Neo4j: the store's failure, not a refusal, which is a DrivineError at the root.
-            cause: BaseException = e
-            while cause.__cause__ is not None:
-                cause = cause.__cause__
-            if isinstance(cause, DrivineError):
-                differing.append(f"{cypher} was refused: {cause}")
+        except Exception:  # noqa: BLE001
+            # Fails as it runs, as on Neo4j, not refused as it compiles. On SQLite a statement fails by name through
+            # drivine_fail, a DrivineError too, so a refusal is told apart by compiling the statement alone.
+            if cypher_pm.type in (DatabaseType.POSTGRES, DatabaseType.ORACLE, DatabaseType.SQLITE):
+                try:
+                    compile_cypher(cypher, {}, cypher_pm.type.value, "drivine")
+                except DrivineError as refusal:
+                    differing.append(f"{cypher} was refused: {refusal}")
     assert differing == []
 
 

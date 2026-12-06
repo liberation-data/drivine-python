@@ -103,11 +103,17 @@ people = await pm.query(spec.bind({"city": "Sydney"}))
   value whose kind is known only when the row is read, is compiled: read as a condition (by a
   `WHERE`, a `CASE WHEN`, a filter, `NOT` or `XOR`) where it turns out no truth value, it is null, and so is a parameter
   a `WHERE`, a `CASE WHEN` or a filter reads. Neo4j fails there on a number, a text or a temporal value, reads a list as
-  whether it holds an item, and a map as true. A SQL store can't fail as Neo4j does: it may read the value for a row the
+  whether it holds an item, and a map as true, an empty one too; each store reads a list and a map so too
+  ([drivine-cypher-spec#445](https://github.com/liberation-data/drivine-cypher-spec/issues/445)), and refuses one
+  Neo4j types as a list or a map there, as Neo4j refuses it. A SQL store can't fail as Neo4j does: it may read the value for a row the
   statement's other conditions exclude
   ([drivine-cypher-spec#453](https://github.com/liberation-data/drivine-cypher-spec/issues/453)). A value of the
   wrong kind as a side of `AND` or `OR`, or read for a property of its own, may give null where Neo4j fails or gives
-  another value, as `n.v AND true` gives null of a number; and as the list of an `IN` it may give true or false where
+  another value, as `n.v AND n.w` gives null of a number. Beside a truth value written, a side Neo4j types as any value
+  (a property, a parameter, a `coalesce()` of one) is planned away as Neo4j plans it: `n.v AND true` and `n.v OR false`
+  are `n.v`, whatever its kind, and `n.v AND false` is false and `n.v OR true` true
+  ([drivine-cypher-spec#555](https://github.com/liberation-data/drivine-cypher-spec/issues/555)). As the list of an
+  `IN` a value of the wrong kind may give true or false where
   Neo4j gives another answer, or fail, as the store reads it. A variable used as two kinds is refused, as
   Neo4j refuses it:
   `MATCH (a)-[a]->()` fails with `a is a node, and is used as a relationship: a variable is of one kind, as in Neo4j.`

@@ -15,7 +15,9 @@ class CompiledCypher:
     `calls_stored_nulls_equal` says whether the statement calls the function an Oracle graph is made with,
     `<graph>_nulls_equal`, which a store made by an earlier version, or by a user who may not make a function, does not
     have: see OracleGraph.functions, the shared module's. `calls_stored_era` says the same of the functions it renumbers
-    a year that may be BC by, `<graph>_era` and `<graph>_era_date`.
+    a year that may be BC by, `<graph>_era` and `<graph>_era_date`, and `calls_stored_temporal_arithmetic` of those the
+    compiler's `temporalArithmeticStored` flag gates: `<graph>_temporal_arith`, and `<graph>_list_text`, which
+    `toString()` of a list of open kind calls.
 
     `non_finite` says whether the statement was given NaN or an infinity, so its rows may hold the numbers that stand
     for them, as drivine4j's compiler writes them on Postgres: see postgres_non_finite. The shared compiler says it of
@@ -27,4 +29,5 @@ class CompiledCypher:
     setup: tuple[str, ...] = ()
     calls_stored_nulls_equal: bool = False
     calls_stored_era: bool = False
+    calls_stored_temporal_arithmetic: bool = False
     non_finite: bool = False

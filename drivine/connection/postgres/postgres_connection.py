@@ -6,6 +6,7 @@ import time
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any, TypeVar, cast
 
+from drivine.backend.sql.missing_store_function import missing_list_text
 from drivine.backend.sql.sql_graph import DEFAULT_GRAPH
 from drivine.backend.sql.sql_json import to_json
 from drivine.connection.connection import Connection
@@ -56,9 +57,13 @@ class PostgresConnection(Connection):
         async with self.connection.cursor() as cursor:
             if cypher is not None or finalized.store_layout:
                 read_compiled(cursor, cypher is not None and cypher.non_finite, cypher is not None)
-            for statement in setup:
-                await cursor.execute(statement)
-            await cursor.execute(compiled.statement, _bindable(compiled.parameters))
+            try:
+                for statement in setup:
+                    await cursor.execute(statement)
+                await cursor.execute(compiled.statement, _bindable(compiled.parameters))
+            except Exception as error:
+                self._raise_missing(error, cypher is not None)
+                raise
             rows: list[Any] = await cursor.fetchall() if cursor.description is not None else []
         log_statement(self.session_id, finalized, start)
         if sql is not finalized:
@@ -77,16 +82,29 @@ class PostgresConnection(Connection):
         sql, cypher = cypher_compiled(finalized, "POSTGRES", self.graph)
         setup = cypher.setup if cypher else ()
         compiled = PostgresSpecCompiler(sql).compile()
-        if setup:
-            for statement in setup:
-                await self.connection.execute(statement)
-            cursor = self.connection.cursor()
-        else:
-            cursor = self.connection.cursor(name=f"drivine_{next(_CURSORS)}", withhold=not self._in_transaction)
-        if cypher is not None or finalized.store_layout:
-            read_compiled(cursor, cypher is not None and cypher.non_finite, cypher is not None)
-        await cursor.execute(compiled.statement, _bindable(compiled.parameters))
+        try:
+            if setup:
+                for statement in setup:
+                    await self.connection.execute(statement)
+                cursor = self.connection.cursor()
+            else:
+                cursor = self.connection.cursor(name=f"drivine_{next(_CURSORS)}", withhold=not self._in_transaction)
+            if cypher is not None or finalized.store_layout:
+                read_compiled(cursor, cypher is not None and cypher.non_finite, cypher is not None)
+            await cursor.execute(compiled.statement, _bindable(compiled.parameters))
+        except Exception as error:
+            self._raise_missing(error, cypher is not None)
+            raise
         return PostgresCursor(finalized, cursor, self.result_mapper, compiled=sql is not finalized)
+
+    def _raise_missing(self, error: Exception, compiled: bool) -> None:
+        """
+        Raises what says to ensure the graph where `error`, of a compiled statement, is the store's for a function the
+        graph's store doesn't have: see missing_store_function. Returns for any other failure, raised as it is.
+        """
+        missing = missing_list_text(error, self.graph) if compiled else None
+        if missing is not None:
+            raise missing from error
 
     async def start_transaction(self) -> None:
         await self.connection.execute("BEGIN")

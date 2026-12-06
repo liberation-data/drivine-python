@@ -96,6 +96,26 @@ def test_a_store_an_earlier_version_made_gains_the_functions_it_lacks_when_the_g
         provider.end()
 
 
+def test_a_store_an_earlier_version_made_gains_the_list_text_function_when_the_graph_is_ensured(graph: str):
+    # A store made before drivine-cypher-spec#346 has its temporal arithmetic and not <graph>_list_text, which the same
+    # probe calls: the session is taken to call neither until the graph is ensured, which makes it. Until then
+    # toString() of a stored list is compiled to call no function, as drivine4j's CypherCompile.oracle compiles it,
+    # where it failed with ORA-00904.
+    provider = provider_for(graph)
+    connection = session_of(provider)
+    try:
+        run([f"DROP FUNCTION {graph}_list_text"])
+        assert not connection._calls("temporal_arithmetic")
+        assert cypher(provider, "CREATE (n:CyListText {l: [1, 2]}) RETURN toString(n.l)") == ["[1, 2]"]
+        run([OracleGraph(graph).ensuring])
+        OracleGraph(graph).ensured()
+        assert connection._calls("temporal_arithmetic")
+        assert cypher(provider, "MATCH (n:CyListText) RETURN toString(n.l)") == ["[1, 2]"]
+    finally:
+        connection.release()
+        provider.end()
+
+
 def test_a_session_that_may_call_only_one_of_the_era_functions_is_taken_to_call_neither(graph: str):
     provider = provider_for(graph)
     connection = session_of(provider)

@@ -173,13 +173,14 @@ async def test_a_statement_is_compiled_again_to_call_only_the_functions_the_sess
     now, nulls_equal: int | str, era: int | str
 ):
     g = a_graph()
-    session = Session(nulls_equal=(nulls_equal,), era=(era,))
+    # It calls <graph>_list_text too, which the session may call here.
+    session = Session(nulls_equal=(nulls_equal,), era=(era,), temporal_arithmetic=("found",))
     await connection(session, g).query(QuerySpecification[Any](cypher_statement(WRITE)))
     (written,) = session.statements
     assert (f"{g}_nulls_equal(" in written) == (nulls_equal == "found"), written
     assert (f"{g}_era(" in written and f"{g}_era_date(" in written) == (era == "found"), written
     assert ("_era" in written) == (era == "found"), written
-    assert len(session.checks) == 2
+    assert len(session.checks) == 3
     # As compiled with what the session may call, its parameters bound as OracleConnection binds them.
     sql, _ = cypher_compiled(
         QuerySpecification[Any](cypher_statement(WRITE)).finalized_copy("SQL"),
@@ -203,3 +204,19 @@ async def test_the_graph_ensured_has_every_session_ask_again_of_the_era_function
     assert not await connection(asked, g)._calls_era()
     OracleGraph(g).ensured()
     assert await connection(asked, g)._calls_era()
+
+
+@pytest.mark.parametrize("arithmetic", ["found", 904])
+async def test_a_statement_that_writes_a_lists_text_calls_the_graphs_function_only_where_the_session_may(
+    now, arithmetic: int | str
+):
+    # toString() of a list of open kind calls <graph>_list_text, which the compiler's temporalArithmeticStored gates, as
+    # it does <graph>_temporal_arith: a store ensured before drivine-cypher-spec#346, or by a user who may not make a
+    # function, has it compiled again to call neither, as drivine4j's CypherCompile.oracle does.
+    g = a_graph()
+    session = Session(temporal_arithmetic=(arithmetic,))
+    await connection(session, g).query(QuerySpecification[Any](cypher_statement("MATCH (n) RETURN toString(n.l)")))
+    (written,) = session.statements
+    assert (f"{g}_list_text(" in written) == (arithmetic == "found"), written
+    assert session.checks == [OracleStoredFunctions.temporal_arithmetic_check(g)]
+    assert f"{g}_list_text(JSON('[1]'))" in session.checks[0]

@@ -1,6 +1,6 @@
 [project]
 name = "drivine"
-version = "9.0.0"
+version = "10.0.0"
 description = "Graph database client for Python: Neo4j, Memgraph, FalkorDB, Neptune, Oracle, Postgres and SQLite."
 readme = "README.md"
 license = "Apache-2.0"

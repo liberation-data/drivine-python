@@ -6,6 +6,7 @@ import time
 from collections.abc import Callable
 from typing import ClassVar, Literal
 
+from drivine.backend.sql.missing_store_function import list_text_name
 from drivine.backend.store_statements import store_statements
 from drivine.drivine_error import DrivineError
 
@@ -212,7 +213,8 @@ def named(graph: str, function: StoredFunction) -> str:
     if function == "era":
         return f"{era_name(graph)}, {era_date_name(graph)} and {temporal_key_name(graph)}"
     if function == "temporal_arithmetic":
-        return temporal_arithmetic_name(graph)
+        # The probe calls both, as the compiler calls both or neither: either may be the one missing.
+        return f"{temporal_arithmetic_name(graph)} or {list_text_name(graph)}"
     return nulls_equal_name(graph)
 
 

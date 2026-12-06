@@ -22,7 +22,9 @@ from drivine.backend.oracle.oracle_stored_functions import (
 )
 from drivine.connection.oracle.oracle_connection import OracleConnection
 from drivine.connection.oracle.oracle_spec_compiler import OracleSpecCompiler
+from drivine.cursor.cursor_specification import CursorSpecification
 from drivine.cypher.cypher_specification import cypher_compiled
+from drivine.drivine_error import DrivineError
 from tests.unit.test_oracle_stored_functions import ora
 
 pytestmark = pytest.mark.usefixtures("no_labelled_indexes")
@@ -220,3 +222,41 @@ async def test_a_statement_that_writes_a_lists_text_calls_the_graphs_function_on
     assert (f"{g}_list_text(" in written) == (arithmetic == "found"), written
     assert session.checks == [OracleStoredFunctions.temporal_arithmetic_check(g)]
     assert f"{g}_list_text(JSON('[1]'))" in session.checks[0]
+
+
+class Dropped(Session):
+    """A session whose temporal arithmetic probe finds the functions, and whose statements fail as `<graph>_list_text`
+    dropped after it does: the store's own ORA-00904, naming the function in capitals as Oracle writes it."""
+
+    def __init__(self, graph: str) -> None:
+        super().__init__(temporal_arithmetic=("found",))
+        self.graph = graph
+
+    def cursor(self) -> Cursor:
+        session = self
+
+        class Failing(Cursor):
+            async def execute(self, statement: str, parameters: Any = None, **_: Any) -> None:
+                await super().execute(statement, parameters)
+                if statement not in session.checks:
+                    message = f'ORA-00904: "{session.graph.upper()}_LIST_TEXT": invalid identifier'
+                    error = oracledb.DatabaseError(type("Detail", (), {"code": 904, "message": message})())
+                    error.args = (message,)
+                    raise error
+
+        return Failing(self)
+
+
+async def test_a_compiled_statement_that_finds_the_lists_text_function_missing_says_to_ensure_the_graph(now):
+    # The probe found it, and it was dropped after: a query and a cursor fail saying what to do, the store's error kept
+    # as the cause. A statement that is not Cypher, which Drivine didn't compile, fails with the store's own error.
+    g = a_graph()
+    read = "MATCH (n) RETURN toString(n.l)"
+    missing = f"{g}_list_text, which toString\\(\\) of a list calls, is missing"
+    with pytest.raises(DrivineError, match=missing) as failed:
+        await connection(Dropped(g), g).query(QuerySpecification[Any](cypher_statement(read)))
+    assert isinstance(failed.value.__cause__, oracledb.DatabaseError)
+    with pytest.raises(DrivineError, match="store-layout/17"):
+        await connection(Dropped(g), g).open_cursor(CursorSpecification[Any](cypher_statement(read)))
+    with pytest.raises(oracledb.DatabaseError):
+        await connection(Dropped(g), g).query(QuerySpecification[Any](f"SELECT {g}_list_text(v) FROM t"))

@@ -45,7 +45,9 @@ def missing_list_text(failure: BaseException, graph: str) -> DrivineError | None
         seen = seen.__cause__ or seen.__context__
     if seen is None:
         return None
+    # Worded as drivine4j's NeedsEnsuring.missing, alike in the three libraries.
     return DrivineError(
-        f"{list_text_name(graph)}, which toString() of a list calls, is missing: it came with the store layout "
-        f"{LIST_TEXT_SINCE}, and the graph '{graph}' needs ensuring by a user with DDL rights - see {LIST_TEXT_DOCS}"
+        f"The graph '{graph}' needs ensuring by a user with DDL rights: its function {list_text_name(graph)}, which "
+        f"toString() of a list calls, is missing (it came with the store layout {LIST_TEXT_SINCE}) - see "
+        f"{LIST_TEXT_DOCS}"
     )

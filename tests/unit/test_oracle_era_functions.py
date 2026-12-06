@@ -25,6 +25,7 @@ from drivine.connection.oracle.oracle_spec_compiler import OracleSpecCompiler
 from drivine.cursor.cursor_specification import CursorSpecification
 from drivine.cypher.cypher_specification import cypher_compiled
 from drivine.drivine_error import DrivineError
+from drivine.sync.connection.oracle.oracle_connection import OracleConnection as SyncOracleConnection
 from tests.unit.test_oracle_stored_functions import ora
 
 pytestmark = pytest.mark.usefixtures("no_labelled_indexes")
@@ -252,7 +253,9 @@ async def test_a_compiled_statement_that_finds_the_lists_text_function_missing_s
     # as the cause. A statement that is not Cypher, which Drivine didn't compile, fails with the store's own error.
     g = a_graph()
     read = "MATCH (n) RETURN toString(n.l)"
-    missing = f"{g}_list_text, which toString\\(\\) of a list calls, is missing"
+    missing = (
+        f"needs ensuring by a user with DDL rights: its function {g}_list_text, which toString\\(\\) of a list calls"
+    )
     with pytest.raises(DrivineError, match=missing) as failed:
         await connection(Dropped(g), g).query(QuerySpecification[Any](cypher_statement(read)))
     assert isinstance(failed.value.__cause__, oracledb.DatabaseError)
@@ -260,3 +263,45 @@ async def test_a_compiled_statement_that_finds_the_lists_text_function_missing_s
         await connection(Dropped(g), g).open_cursor(CursorSpecification[Any](cypher_statement(read)))
     with pytest.raises(oracledb.DatabaseError):
         await connection(Dropped(g), g).query(QuerySpecification[Any](f"SELECT {g}_list_text(v) FROM t"))
+
+
+class SyncDropped(Dropped):
+    """`Dropped`, through the sync API's cursor."""
+
+    def cursor(self) -> Cursor:
+        session = self
+
+        class SyncFailing(Cursor):
+            def execute(self, statement: str, parameters: Any = None, **_: Any) -> None:  # type: ignore[override]
+                session.run.append(statement)
+                if statement in session.checks:
+                    session.outcomes["temporal_arithmetic"].pop(0)
+                    self.description = [("R",)]
+                    return
+                message = f'ORA-00904: "{session.graph.upper()}_LIST_TEXT": invalid identifier'
+                error = oracledb.DatabaseError(type("Detail", (), {"code": 904, "message": message})())
+                error.args = (message,)
+                raise error
+
+            def fetchall(self) -> list[Any]:  # type: ignore[override]
+                return [(1,)] if self.description else []
+
+        return SyncFailing(self)
+
+
+def test_the_sync_api_says_to_ensure_the_graph_where_a_compiled_statement_finds_the_lists_text_function_missing(now):
+    g = a_graph()
+    read = "MATCH (n) RETURN toString(n.l)"
+    with pytest.raises(DrivineError, match="store-layout/17") as failed:
+        SyncOracleConnection(SyncDropped(g), None, "s", g, "db|me").query(
+            QuerySpecification[Any](cypher_statement(read))
+        )
+    assert isinstance(failed.value.__cause__, oracledb.DatabaseError)
+    with pytest.raises(DrivineError, match="store-layout/17"):
+        SyncOracleConnection(SyncDropped(g), None, "s", g, "db|me").open_cursor(
+            CursorSpecification[Any](cypher_statement(read))
+        )
+    with pytest.raises(oracledb.DatabaseError):
+        SyncOracleConnection(SyncDropped(g), None, "s", g, "db|me").query(
+            QuerySpecification[Any](f"SELECT {g}_list_text(v) FROM t")
+        )

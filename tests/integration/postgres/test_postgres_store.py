@@ -469,8 +469,8 @@ async def test_a_user_who_may_only_read_a_store_an_earlier_layout_made_is_told_t
         with pytest.raises(DrivineError) as failed:
             await reading.query(QuerySpecification[Any](cypher_statement("MATCH (n:Old) RETURN toString(n.l)")))
         assert str(failed.value) == (
-            f"{name}_list_text, which toString() of a list calls, is missing: it came with the store layout "
-            f"drivine:17, and the graph '{name}' needs ensuring by a user with DDL rights - see "
+            f"The graph '{name}' needs ensuring by a user with DDL rights: its function {name}_list_text, which "
+            "toString() of a list calls, is missing (it came with the store layout drivine:17) - see "
             "https://drivine.org/store-layout/17/"
         )
         assert getattr(failed.value.root_cause, "__cause__", None) is not None

@@ -74,11 +74,6 @@ dev = [
 requires = ["hatchling>=1.26"]
 build-backend = "hatchling.build"
 
-# STAGING, until drivine-cypher-spec tags v0.58.0: the compiler's wheels built from the spec's staging head (369c3118),
-# in compiler-wheels/ (not committed). At the tag, take this section out and lock again from PyPI.
-[tool.uv]
-find-links = ["compiler-wheels"]
-
 [tool.hatch.build.targets.wheel]
 packages = ["drivine"]
 

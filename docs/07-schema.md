@@ -266,6 +266,9 @@ found = await gom.load_matching(Chunk, "graph AND database", top_k=10, threshold
 - `property` names the field to search when a fragment declares more than one index; `partition_label` searches the
   vector index of another label. Full-text text is the engine's own query language, passed as it is; Postgres,
   SQLite and Oracle read the core of Lucene's, as Neo4j does, so in a `"phrase"` a `*` is text, not a `prefix*`.
+  FalkorDB's index reads another language, RediSearch's, so the text is read as Lucene's and given to FalkorDB
+  rewritten in that language: it finds what Neo4j finds, any of the words, each matched as it is, not stemmed. A text
+  with no word to look for, such as `-only`, is refused there, as on the SQL stores.
 
 ### Index advice
 

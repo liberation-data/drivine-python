@@ -194,10 +194,12 @@ async def test_a_statement_is_compiled_to_call_the_function_where_the_session_ma
     await OracleConnection(absent, None, "s", missing, "db|me").query(QuerySpecification[Any](cypher_statement(WRITE)))
     (written,) = absent.statements
     assert "nulls_equal" not in written and "THEN NULL ELSE FALSE END" in written, written
-    # A statement that compares no value that may hold a null asks nothing.
+    # A statement that compares no value that may hold a null asks nothing. Two properties may each be a list that holds
+    # a number, which a statement that writes compares by the function since spec 0.59.0
+    # (liberation-data/drivine-cypher-spec#575): a property and a number written may not.
     flat = Session()
     await OracleConnection(flat, None, "s", a_graph(), "db|me").query(
-        QuerySpecification[Any](cypher_statement("MATCH (c:Claim) SET c.e = c.a = c.b"))
+        QuerySpecification[Any](cypher_statement("MATCH (c:Claim) SET c.e = c.a = 1"))
     )
     assert flat.checks == []
     # Nor does a statement that is not Cypher, which is not compiled.

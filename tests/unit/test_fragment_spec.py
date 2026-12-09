@@ -74,8 +74,9 @@ def test_each_order_of_the_table_both_ways_gives_the_terms_its_digest_pins(
 
 def test_the_spec_has_the_cases_and_table_the_runner_counts():
     with_rows = [it for it in SPEC["cases"] if "rows" in it]
-    # 272 since spec 0.51.0's case of a lowered copy past 4,000 bytes (liberation-data/drivine-cypher-spec#373, #386).
-    assert len(with_rows) + len(CONDITIONS) + len(ORDERS) == 272
+    # 274 since spec 0.59.0's two orders by an integer past 2^53 and the float it rounds to
+    # (liberation-data/drivine-cypher-spec#595).
+    assert len(with_rows) + len(CONDITIONS) + len(ORDERS) == 274
 
 
 @pytest.mark.parametrize("store", STORES)

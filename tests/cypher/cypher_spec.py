@@ -221,7 +221,7 @@ HELD: dict[str, dict[str, list[Hold]]] = {
         ],
         # The native SQLite extension refuses \R, a line break of any kind, which the JVM's regular expressions answer.
         "A regular expression's escapes and classes": [
-            Hold(352, ("sqlite",), steps=(6, 17), repository="drivine-cypher-spec"),
+            Hold(352, ("sqlite",), steps=(6, 18), repository="drivine-cypher-spec"),
         ],
         # Oracle's server sometimes ends the session mid-statement here (ORA-03113, DPY-4011), and passes it in most
         # runs, so it is skipped on Oracle, as drivine4j skips it (liberation-data/drivine4j#838, #839).

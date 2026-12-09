@@ -184,6 +184,12 @@ class TestConstraints:
 SEEDED = 20_000
 """Nodes enough that Neo4j and FalkorDB take a measurable while to build an index over them."""
 
+OUTLASTING = (SEEDED, SEEDED * 4, SEEDED * 16)
+"""
+The nodes seeded, more each time, until an index's build outlasts the one second Neo4j waits at least: 20,000 alone
+was built within it now and then on a fast runner, where the test then saw no build left to log or raise (#631).
+"""
+
 BUILT = {DatabaseType.NEO4J: "ONLINE", DatabaseType.FALKORDB: "OPERATIONAL"}
 """What each engine that builds an index in the background calls one built."""
 
@@ -198,10 +204,10 @@ def on_neo4j(pm: PersistenceManager) -> None:
         pytest.skip("Neo4j's own")
 
 
-async def seed(pm: PersistenceManager, label: str) -> None:
+async def seed(pm: PersistenceManager, label: str, count: int = SEEDED) -> None:
     await pm.execute(
         QuerySpecification[Any](
-            f"UNWIND range(1, {SEEDED}) AS k CREATE (:{label} {{code: 'code-' + toString(k), "
+            f"UNWIND range(1, {count}) AS k CREATE (:{label} {{code: 'code-' + toString(k), "
             "email: 'Someone' + toString(k) + '@Example.com', text: 'some words ' + toString(k), "
             "embedding: [toFloat(k % 7), toFloat(k % 11), 1.0]})"
         )
@@ -376,35 +382,49 @@ class TestAnEnsureReturnsOnceTheIndexIsBuilt:
 
     async def test_a_build_not_ended_in_time_is_logged_under_warn_and_the_run_goes_on(self, factory, pm, label, caplog):
         builds_in_background(pm)
-        await seed(pm, label)
         catalog = catalog_of(pm, label, range_index(label, "code"))
         # Zero: Neo4j checks once, as it rounds a timeout under a second up to a whole one.
         manager = schema_manager(factory, "WARN", 0)
-        try:
-            with caplog.at_level(logging.WARNING):
-                results = (await manager.ensure_catalog(catalog))[pm.database]
-
+        warned: list[str] = []
+        # A build that ended within the wait is logged as none: seeded more, the index is made again (OUTLASTING).
+        for count in OUTLASTING:
+            await seed(pm, label, count)
+            caplog.clear()
+            try:
+                with caplog.at_level(logging.WARNING):
+                    results = (await manager.ensure_catalog(catalog))[pm.database]
+            finally:
+                await manager.remove_catalog(catalog)
             assert [it.status for it in results] == ["CREATED"]
-            [warned] = [it.getMessage() for it in caplog.records if "still being built" in it.getMessage()]
-            assert "STILL BUILDING" in warned
-            assert "RANGE index" in warned and f"on {label}(code)" in warned and "at most 0 s" in warned
-        finally:
-            await manager.remove_catalog(catalog)
+            warned = [it.getMessage() for it in caplog.records if "still being built" in it.getMessage()]
+            if warned:
+                break
+
+        [logged] = warned
+        assert "STILL BUILDING" in logged
+        assert "RANGE index" in logged and f"on {label}(code)" in logged and "at most 0 s" in logged
 
     async def test_a_build_not_ended_in_time_raises_under_fail_fast(self, factory, pm, label):
         builds_in_background(pm)
-        await seed(pm, label)
         catalog = catalog_of(pm, label, range_index(label, "code"))
         manager = schema_manager(factory, "FAIL_FAST", 0)
-        try:
-            with pytest.raises(
-                DrivineError, match=rf"STILL BUILDING: .*on {label}\(code\) is still being built"
-            ) as raised:
+        raised: DrivineError | None = None
+        # A build that ended within the wait raises nothing: seeded more, the index is made again (OUTLASTING).
+        for count in OUTLASTING:
+            await seed(pm, label, count)
+            try:
                 await manager.ensure_catalog(catalog)
-            assert "index_build_timeout" in str(raised.value)
-            assert isinstance(raised.value.__cause__, IndexNotBuilt) and not raised.value.__cause__.failed
-        finally:
-            await StatelessGraphObjectManager(pm).indexes.drop(range_index(label, "code"))
+            except DrivineError as e:
+                raised = e
+            finally:
+                await StatelessGraphObjectManager(pm).indexes.drop(range_index(label, "code"))
+            if raised is not None:
+                break
+
+        assert raised is not None, "the index was built within the wait, however many nodes were seeded"
+        assert re.search(rf"STILL BUILDING: .*on {label}\(code\) is still being built", str(raised))
+        assert "index_build_timeout" in str(raised)
+        assert isinstance(raised.__cause__, IndexNotBuilt) and not raised.__cause__.failed
 
     async def test_on_falkordb_a_constraints_range_index_is_waited_for_within_the_timeout_set(self, factory, pm, label):
         if pm.type is not DatabaseType.FALKORDB:

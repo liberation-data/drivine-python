@@ -16,11 +16,12 @@ that runs tasks concurrently) is left out of the sync tests.
 over the Cypher spec in `tests/cypher`. CI's `compile-bench` job runs it on Python 3.13, puts the table in the run's
 summary, and fails where the least of at least 7 fresh `import drivine`s is worse by more than 10% than main's, timed
 in turn on the same runner (`--import-against`, a checkout of main beside the tree: a runner's CPU type moved import
-by a quarter where the code didn't, #496), or where a store's first compile's median, or its uncached compile's median
-or p99, is worse than the baseline by more than 10% (`--against tests/bench/compile-baseline.json`): the baseline is
-CI's own results on the Cypher spec's corpus, taken again from the job's uploaded results by a change that moves the
-corpus, not by one that moves only the compiler, whose time it holds. The baseline's import is printed for reference
-only.
+by a quarter where the code didn't, #496), or where a store's first compile's median, or its uncached compile's median,
+is worse than the baseline by more than 10%, or its uncached compile's p99 by more than 30%, which a shared runner moves
+further: one commit's SQLite p99 ranged from 13.3 to 16.8 ms over four runs (`--against
+tests/bench/compile-baseline.json`). The baseline is CI's own results on the Cypher spec's corpus, taken again from the
+job's uploaded results by a change that moves the corpus, not by one that moves only the compiler, whose time it holds.
+The baseline's import is printed for reference only.
 
 The integration tests run on Neo4j, Memgraph, FalkorDB, Postgres, Oracle and SQLite. A test marked `written_in_cypher`
 seeds and reads back in Cypher with statements of no language, and on the SQL stores those are sent as Cypher, which is

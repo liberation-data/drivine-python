@@ -99,10 +99,17 @@ def _results(least: float, first: float = 1.0, median: float = 1.0, p99: float =
 
 def test_the_gate_fails_a_compile_worse_than_the_baseline_past_the_noise_alone_and_takes_no_import_without_a_tree():
     baseline = _results(100.0, 100.0, 1.0, 10.0)
-    assert compile_bench.regressions(baseline, _results(110.0, 50.0, 1.1, 11.0)) == []
+    assert compile_bench.regressions(baseline, _results(110.0, 50.0, 1.1, 13.0)) == []
     # Without a tree to time it in turn with, import isn't gated: the baseline's is for reference only.
-    worse = compile_bench.regressions(baseline, _results(500.0, 100.0, 1.0, 12.0))
+    worse = compile_bench.regressions(baseline, _results(500.0, 100.0, 1.0, 14.0))
     assert [it.split(":")[0] for it in worse] == [f"{store} uncached compile, p99" for store in compile_bench.STORES]
+
+
+def test_the_gate_holds_a_median_to_the_noise_and_a_p99_to_the_wider_noise_a_shared_runner_gives_it():
+    baseline = _results(100.0, 100.0, 1.0, 10.0)
+    # A p99 a fifth worse passes, as a shared runner moves it so on one commit; a median a fifth worse fails.
+    worse = compile_bench.regressions(baseline, _results(100.0, 100.0, 1.2, 12.0))
+    assert [it.split(":")[0] for it in worse] == [f"{store} uncached compile, median" for store in compile_bench.STORES]
 
 
 def test_the_gate_holds_import_to_the_tree_it_was_timed_in_turn_with():

@@ -253,6 +253,13 @@ def main() -> int:
 NOISE = 0.10
 """How much worse than the baseline a measure may be and still pass: a run's own noise, on CI's machines."""
 
+P99_NOISE = 0.30
+"""
+As NOISE, for an uncached compile's p99, which a shared runner moves further than a median: the slowest statements are
+few, and a neighbour's load lands on some of them. On one commit of drivine-python#627 SQLite's p99 was 13.3, 13.9, 16.2
+and 16.8 ms on four runs, two on the baseline's own CPU, where its median moved by 5%.
+"""
+
 IMPORT_RUNS = 7
 """
 The fewest fresh imports timed, whose least the gate takes: a CI runner adds tens of milliseconds to some imports and
@@ -263,37 +270,42 @@ another, #495), where their least is the import's own cost, as the code makes it
 
 def regressions(baseline: dict[str, Any], results: dict[str, Any]) -> list[str]:
     """
-    Each measure the gate takes that is worse than its bar by more than NOISE (#467, #496). `import drivine`'s least,
+    Each measure the gate takes that is worse than its bar by more than NOISE, or an uncached compile's p99 by more than
+    P99_NOISE (#467, #496). `import drivine`'s least,
     over at least IMPORT_RUNS, is held to the least of the tree it was timed in turn with on the one machine
     (`import_against`, CI's main), as a runner's type moved it by a quarter where the code didn't; with no such tree it
     isn't gated, and the baseline's is printed for reference. Per store, the first compile's median and the uncached
     compile's median and p99 are held to the baseline's. The cached figures are for the record: the shared compiler
     keeps no parse of its own, so the two agree up to noise.
     """
-    measures: list[tuple[str, float, float]] = []
+    measures: list[tuple[str, float, float, float]] = []
     if "import_against" in results:
         against = results["import_against"]
-        measures.append((f"import drivine, min against {against['tree']}", against["min"], results["import"]["min"]))
+        measures.append(
+            (f"import drivine, min against {against['tree']}", against["min"], results["import"]["min"], NOISE)
+        )
     for store in STORES:
         measures.append(
             (
                 f"{store} first compile, median",
                 baseline["first_compile"][store]["median"],
                 results["first_compile"][store]["median"],
+                NOISE,
             )
         )
-        for stat in ("median", "p99"):
+        for stat, noise in (("median", NOISE), ("p99", P99_NOISE)):
             measures.append(
                 (
                     f"{store} uncached compile, {stat}",
                     baseline["warm"][store]["uncached"][stat],
                     results["warm"][store]["uncached"][stat],
+                    noise,
                 )
             )
     return [
         f"{name}: {now} ms against {then} ms (+{(now / then - 1) * 100:.0f}%)"
-        for name, then, now in measures
-        if now > then * (1 + NOISE)
+        for name, then, now, noise in measures
+        if now > then * (1 + noise)
     ]
 
 

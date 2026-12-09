@@ -89,7 +89,7 @@ def test_a_sql_store_raises_the_modules_refusal_of_a_query_with_no_word_to_look_
         backend.matching(SHELF, search("-only", index))
 
 
-@pytest.mark.parametrize("grammar", ENGINES, ids=lambda it: it.engine)
+@pytest.mark.parametrize("grammar", [NEO4J_GRAMMAR, MEMGRAPH_GRAMMAR], ids=lambda it: it.engine)
 def test_a_graph_engine_gives_the_query_to_the_index_as_it_is_bound_ahead_of_the_filters(grammar: CypherGrammar):
     statement = CypherBackend(grammar).matching(SHELF, search("-only"))
     assert statement.bindings == {"_cy_ft1": "-only"}
@@ -98,6 +98,25 @@ def test_a_graph_engine_gives_the_query_to_the_index_as_it_is_bound_ahead_of_the
     assert "WITH node, score WHERE node:`Shelf`:`Stocked`\nWITH node, score\nORDER BY score DESC\nLIMIT 50\n" in (
         statement.text
     )
+
+
+def test_falkordb_is_given_the_query_in_redisearchs_syntax_bound_as_the_module_writes_it():
+    # liberation-data/drivine4j#666: each term quoted, so it is matched word for word and not stemmed; the positive part
+    # in parentheses, then each excluded term.
+    backend = CypherBackend(FALKORDB_GRAMMAR)
+    assert backend.matching(SHELF, search("graph -relational")).bindings == {"_cy_ft1": '("graph") -"relational"'}
+    # Scoring terms ORed, and all of them together ORed too, weighted, so a node that holds each ranks first.
+    assert backend.matching(SHELF, search("graph store")).bindings == {
+        "_cy_ft1": '(("graph" "store") => { $weight: 10.0; } | "graph" | "store")'
+    }
+    statement = backend.matching(SHELF, search("kiw*"))
+    assert statement.bindings == {"_cy_ft1": "(kiw*)"}
+    assert statement.text.index("$_cy_ft1") < statement.text.index("MATCH (n) WHERE")
+
+
+def test_falkordb_raises_the_modules_refusal_of_a_query_with_no_word_to_look_for():
+    with pytest.raises(DrivineError, match=re.escape("A full-text query needs a word to look for: '-only' has none.")):
+        CypherBackend(FALKORDB_GRAMMAR).matching(SHELF, search("-only"))
 
 
 @pytest.mark.parametrize("grammar", ENGINES, ids=lambda it: it.engine)

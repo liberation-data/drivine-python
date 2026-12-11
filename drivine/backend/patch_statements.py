@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from drivine.backend.cypher import label_expression, quote_name
 from drivine.backend.cypher_grammar import CypherGrammar
-from drivine.backend.cypher_stamps import OFFERED, STAMP, changes, lock, restamp
+from drivine.backend.cypher_stamps import ALWAYS, OFFERED, STAMP, changes, lock, restamp
 from drivine.backend.graph_statement import GraphStatement
 from drivine.backend.vector_writes import vector_clauses
 from drivine.drivine_error import DrivineError
@@ -72,7 +72,7 @@ class PatchStatements:
         return [
             f"WITH {kept}f, n, CASE WHEN n IS NULL THEN false ELSE {changed} END AS changed",
             f"FOREACH (x IN CASE WHEN changed THEN [n] ELSE [] END | "
-            f"SET {restamp('x', 'true')} SET x += {props} {sets})",
+            f"SET {restamp('x', ALWAYS)} SET x += {props} {sets})",
             *copies,
             f"FOREACH (x IN CASE WHEN f IS NOT NULL AND {stamps.two_tokens_of('f')} IS NULL THEN [f] ELSE [] END | "
             f"SET x.{STAMP} = {OFFERED})",

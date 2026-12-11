@@ -5,7 +5,7 @@ from typing import Any
 
 from drivine.annotation.direction import Direction
 from drivine.backend.cypher import label_expression, quote_name
-from drivine.backend.cypher_stamps import lock, relink
+from drivine.backend.cypher_stamps import ALWAYS, lock, relink
 from drivine.backend.graph_statement import GraphStatement
 from drivine.backend.matched_node import MatchedNode
 from drivine.drivine_error import DrivineError
@@ -33,7 +33,7 @@ class EdgeStatements:
             bindings[f"_rel{i}"] = value
         sets = [f"r.{quote_name(key)} = $_rel{i}" for i, (key, _) in enumerate(written)]
         merges = mode is RelateMode.MERGE
-        changed = "_had = 0 OR _same < _had" if merges else "true"
+        changed = "_had = 0 OR _same < _had" if merges else ALWAYS
         parts = [f"MATCH {_pattern('a', origin, '$_fromId')}", f"MATCH {_pattern('b', to, '$_toId')}"]
         if merges:
             # Both locks are taken before the relationships between the two are counted, so the count still holds when

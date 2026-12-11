@@ -20,7 +20,9 @@ from drivine.backend.cypher_stamps import (
     STAMP,
     changes,
     found_of,
+    links_token_of,
     lock,
+    node_token_of,
     on_create,
     relink,
     restamp,
@@ -249,9 +251,9 @@ class SaveStatementBuilder:
             )
         self._bindings["_expected"] = expected
         t = stamps.TOKEN
-        ok = [f"left(n.{STAMP}, {t}) = left({EXPECTED}, {t})"]
+        ok = [f"{node_token_of('n')} = left({EXPECTED}, {t})"]
         if replacing:
-            ok.append(f"size({EXPECTED}) = {2 * t + 1} AND right(n.{STAMP}, {t}) = right({EXPECTED}, {t})")
+            ok.append(f"size({EXPECTED}) = {2 * t + 1} AND {links_token_of('n')} = right({EXPECTED}, {t})")
         # The fields as loaded are compared only where a load may have been handed a stamp newer than its data.
         if self._options.loaded is not None and self.grammar.reads_without_snapshot:
             ok.extend(self._still_as_loaded(model, self._options.loaded))

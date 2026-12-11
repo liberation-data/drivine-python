@@ -5,8 +5,8 @@ from drivine.testing.drivine_test_containers import TEST_CONTAINER_SPECS, Drivin
 
 
 class TestImage:
-    def test_is_the_latest_neo4j_memgraph_and_falkordb_by_default_and_pins_postgres_and_oracle(self):
-        assert DrivineTestContainers.image(DatabaseType.NEO4J, {}) == "neo4j:latest"
+    def test_is_the_latest_memgraph_and_falkordb_by_default_and_pins_neo4j_postgres_and_oracle(self):
+        assert DrivineTestContainers.image(DatabaseType.NEO4J, {}) == "neo4j:2026.10.2"
         assert DrivineTestContainers.image(DatabaseType.MEMGRAPH, {}) == "memgraph/memgraph:latest"
         assert DrivineTestContainers.image(DatabaseType.FALKORDB, {}) == "falkordb/falkordb:latest"
         assert DrivineTestContainers.image(DatabaseType.POSTGRES, {}) == "pgvector/pgvector:pg16"
@@ -29,7 +29,7 @@ class TestImage:
         assert DrivineTestContainers.image(DatabaseType.POSTGRES, env) == "pgvector/pgvector:pg16"
 
     def test_is_the_default_where_the_test_image_is_blank(self):
-        assert DrivineTestContainers.image(DatabaseType.NEO4J, {"NEO4J_TEST_IMAGE": ""}) == "neo4j:latest"
+        assert DrivineTestContainers.image(DatabaseType.NEO4J, {"NEO4J_TEST_IMAGE": ""}) == "neo4j:2026.10.2"
 
     def test_ci_pulls_the_oracle_image_the_container_runs(self):
         # ci.yml pulls the image ahead of the tests, so that its pull isn't counted against the container's start: a pin

@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from drivine.backend.cypher import label_expression, quote_name
-from drivine.backend.cypher_stamps import LOCK
+from drivine.backend.cypher_stamps import lock
 from drivine.backend.sql.sql_catalog import catalog_properties
 from drivine.model import lower_copies
 
@@ -93,7 +93,7 @@ def _cypher_record(label: str, property: str) -> Recording:
         "\n".join(
             [
                 "MATCH (s:DrivineStore {key: 'singleton'})",
-                f"SET s.{LOCK} = true REMOVE s.{LOCK}",
+                lock("s"),
                 f"SET s.{LOWERED_LIST} = [e IN coalesce(s.{LOWERED_LIST}, []) WHERE e <> $entry] + $entry",
             ]
         ),

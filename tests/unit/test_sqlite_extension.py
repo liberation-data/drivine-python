@@ -41,7 +41,7 @@ def test_functions_of_another_host_version_are_refused(monkeypatch: pytest.Monke
     monkeypatch.setattr(sqlite_extension, "HOST_VERSION", sqlite_extension.HOST_VERSION + 1)
     connection = apsw.Connection(":memory:")
     try:
-        with pytest.raises(DrivineError, match="host version 5, and this Drivine's statements need 6"):
+        with pytest.raises(DrivineError, match="host version 6, and this Drivine's statements need 7"):
             sqlite_extension.load(connection)
     finally:
         connection.close()

@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = ">=3.11"
 
 [[package]]
@@ -527,10 +527,10 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "apsw", marker = "extra == 'sqlite'", specifier = ">=3.53.2" },
-    { name = "drivine-cypher-compiler", marker = "extra == 'compiler'", specifier = "==0.59.0" },
-    { name = "drivine-cypher-compiler", marker = "extra == 'oracle'", specifier = "==0.59.0" },
-    { name = "drivine-cypher-compiler", marker = "extra == 'postgres'", specifier = "==0.59.0" },
-    { name = "drivine-cypher-compiler", marker = "extra == 'sqlite'", specifier = "==0.59.0" },
+    { name = "drivine-cypher-compiler", marker = "extra == 'compiler'", specifier = "==0.60.0" },
+    { name = "drivine-cypher-compiler", marker = "extra == 'oracle'", specifier = "==0.60.0" },
+    { name = "drivine-cypher-compiler", marker = "extra == 'postgres'", specifier = "==0.60.0" },
+    { name = "drivine-cypher-compiler", marker = "extra == 'sqlite'", specifier = "==0.60.0" },
     { name = "falkordb", marker = "extra == 'falkordb'", specifier = ">=1.2" },
     { name = "neo4j", marker = "extra == 'neo4j'", specifier = ">=5.20" },
     { name = "oracledb", marker = "extra == 'oracle'", specifier = ">=3.0" },
@@ -555,13 +555,13 @@ dev = [
 
 [[package]]
 name = "drivine-cypher-compiler"
-version = "0.59.0"
+version = "0.60.0"
 source = { registry = "https://pypi.org/simple" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/40/60/c9ece792f3a9e5234e10d92fe203b431d812b9ad417ab2da11da0d23edc0/drivine_cypher_compiler-0.59.0-py3-none-macosx_11_0_arm64.whl", hash = "sha256:430a53af62dd516e4c6a7c4234a09ead98d36c504198d644e5e6a948e1eea9fe", size = 4582307, upload-time = "2026-12-09T00:54:45.836Z" },
-    { url = "https://files.pythonhosted.org/packages/1a/5c/e65678c952c5f1fcbb15ba4d2ba994401e53ea8769a81493dff9369639b3/drivine_cypher_compiler-0.59.0-py3-none-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:5d7a17c9130c9abf7a281e586ccfcd4dd4b52e2ae9f4400421a440a299a385a5", size = 4774531, upload-time = "2026-12-09T00:54:47.368Z" },
-    { url = "https://files.pythonhosted.org/packages/0f/75/edc43f8a611c7c0500870dbcae058848d39b8c81dbd0db7852ed27554e07/drivine_cypher_compiler-0.59.0-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:6327bca7ce8466f59700c4bc7face2e8cb2df2fe76aacaa09c90d720403cb421", size = 5326630, upload-time = "2026-12-09T00:54:49.172Z" },
-    { url = "https://files.pythonhosted.org/packages/03/3c/e50ba51065a0d11a00a9321ab6b5c2535cc20ac9107771f6d64a729c8368/drivine_cypher_compiler-0.59.0-py3-none-win_amd64.whl", hash = "sha256:fcea734b36b67000db189f882431b41dcac3a4327fc3481bf7e6101f3874b5ed", size = 4897207, upload-time = "2026-12-09T00:54:50.696Z" },
+    { url = "https://files.pythonhosted.org/packages/0f/98/c733d53dd413c6b6327cbb20b8c58224c5effc41583e08f695d78d53016e/drivine_cypher_compiler-0.60.0-py3-none-macosx_11_0_arm64.whl", hash = "sha256:cd4932ae1ff91d184055762208da45df19172adad0b87a3c26c535196d249070", size = 4630127, upload-time = "2026-12-10T22:56:53.078Z" },
+    { url = "https://files.pythonhosted.org/packages/c9/a8/3ad02ddbd5554eb828c93d2f7d25ae2515f8835cbeea0c01829b0a71c75d/drivine_cypher_compiler-0.60.0-py3-none-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:da5c34b234c8b3bf6e81cb0c9c6719b851265296868a7da9a29dc0d8e1927fab", size = 4827749, upload-time = "2026-12-10T22:56:54.664Z" },
+    { url = "https://files.pythonhosted.org/packages/25/e9/7e1f59f3b237f05f0d4df23621b9faa4db9acf611ef0c2b7e9eda03bb76a/drivine_cypher_compiler-0.60.0-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:dca0403bda856f8e7d486cb6e43a86c49998be90467c8a581b6311afed3e3275", size = 5383789, upload-time = "2026-12-10T22:56:56.277Z" },
+    { url = "https://files.pythonhosted.org/packages/d8/ec/179290570141dce6a8b01bc0adc8106e5d688fb91d122996f0d527e958d9/drivine_cypher_compiler-0.60.0-py3-none-win_amd64.whl", hash = "sha256:53abf135c9330c435b8c9572c4a721422060f32b214b04ce390eea9d891f7616", size = 4945158, upload-time = "2026-12-10T22:56:57.724Z" },
 ]
 
 [[package]]

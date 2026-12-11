@@ -17,11 +17,11 @@ from drivine.backend.oracle.oracle_stored_functions import (
     era_date_name,
     era_name,
     is_missing,
-    nulls_equal_name,
+    named,
     temporal_arithmetic_name,
     temporal_key_name,
 )
-from drivine.backend.sql.missing_store_function import missing_list_text
+from drivine.backend.sql.missing_store_function import missing_store_function
 from drivine.backend.sql.sql_graph import DEFAULT_GRAPH
 from drivine.connection.oracle.oracle_result_mapper import OracleResultMapper
 from drivine.connection.oracle.oracle_spec_compiler import OracleSpecCompiler
@@ -138,7 +138,7 @@ class OracleConnection(Connection):
         graph's store doesn't have, where the probes didn't find it missing: see missing_store_function. Returns for any
         other failure, raised as it is.
         """
-        missing = missing_list_text(error, self.graph) if compiled else None
+        missing = missing_store_function(error, self.graph) if compiled else None
         if missing is not None:
             raise missing from error
 
@@ -212,7 +212,7 @@ class OracleConnection(Connection):
         `_compiled`). Where it may not call one, the statement is refused, saying why, before it runs.
         """
         missing = [
-            *([nulls_equal_name(calls.graph)] if calls.nulls_equal and not self._calls("nulls_equal") else []),
+            *([named(calls.graph, "nulls_equal")] if calls.nulls_equal and not self._calls("nulls_equal") else []),
             *(
                 [era_name(calls.graph), era_date_name(calls.graph), temporal_key_name(calls.graph)]
                 if calls.era and not self._calls("era")

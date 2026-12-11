@@ -139,8 +139,8 @@ def _postgres_reach(started: DockerContainer) -> ContainerConnection:
 TEST_CONTAINER_SPECS: dict[DatabaseType, TestContainerSpec] = {
     # FalkorDB and Memgraph run their latest images, as drivine4j's containers do, so a new engine release reaches the
     # tests as soon as it is out. `<TYPE>_TEST_IMAGE` pins one to hold it back. Neo4j runs 2026.10.2, the last release
-    # the Cypher spec passes on, until the spec moves to 2026.11.0, which gives other rows for a float divided by an
-    # integer zero, toString() of a list of one kind and a duration's field that is NaN (#633).
+    # the Cypher spec passes on, until the spec moves to 2026.11.0, which gives other rows for a float divided or taken
+    # % by an integer zero, toString() of a list of one kind and a duration's field that is NaN (#633).
     DatabaseType.NEO4J: TestContainerSpec(
         "neo4j:2026.10.2", 7687, _neo4j, _reach(7687, "neo4j", TEST_CONTAINER_PASSWORD)
     ),

@@ -9,7 +9,7 @@ pytest_plugins = ["tests.shards"]
 
 # The tests run on the plugin's defaults, the latest Memgraph and FalkorDB, which a user's tests get too, so that an
 # engine release that changes what Drivine reads or writes shows up here at once. Neo4j's default is 2026.10.2 until the
-# Cypher spec (tests/cypher) moves to 2026.11.0 (#633), as drivine4j pins its own. NEO4J_TEST_IMAGE, MEMGRAPH_TEST_IMAGE
+# Cypher spec (tests/cypher) moves to 2026.11.0 (#633). NEO4J_TEST_IMAGE, MEMGRAPH_TEST_IMAGE
 # or FALKORDB_TEST_IMAGE runs another. CI holds FalkorDB back with FALKORDB_TEST_IMAGE (.github/workflows/ci.yml); the
 # nightly run takes ghcr.io/falkordb/falkordb:latest, as Docker Hub's latest can be an older line's backport.
 

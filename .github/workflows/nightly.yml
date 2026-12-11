@@ -1,6 +1,7 @@
 # Each night, the full CI on main: every test, the nightly ones a pull request leaves out among them (`-m nightly`), on
 # every store and every Python, and on the engines' latest images, without ci.yml's FalkorDB pin, so that an engine's
-# new release shows up here and not in a pull request's run. At 17:00 UTC, 03:00 in Brisbane.
+# new release shows up here and not in a pull request's run. Neo4j is the exception: the plugin holds it at 2026.10.2
+# until the Cypher spec moves to 2026.11.0 (#633). At 17:00 UTC, 03:00 in Brisbane.
 #
 # A failure opens an issue labelled `nightly`, or comments on the one open, naming the failed jobs, their failing
 # tests, and the commits since the last nightly that passed, among which is the one that broke it. A pass closes it.

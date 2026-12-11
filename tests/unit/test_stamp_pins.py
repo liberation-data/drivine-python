@@ -36,6 +36,7 @@ def test_the_stamps_form() -> None:
 
 
 def test_each_stamp_is_taken_apart_as_pinned() -> None:
+    assert PINS["stamps"]
     for pin in PINS["stamps"]:
         stamp = pin["stamp"]
         taken = {
@@ -50,6 +51,7 @@ def test_each_stamp_is_taken_apart_as_pinned() -> None:
 
 
 def test_a_save_hands_back_what_each_pin_says() -> None:
+    assert PINS["handedBack"]
     for pin in PINS["handedBack"]:
         handed = stamps.handed_back(pin["carried"], pin["found"], pin["now"])
         assert {**pin, "handedBack": handed} == pin
@@ -76,5 +78,6 @@ def _written(pin: dict[str, Any]) -> str | None:
 
 
 def test_each_clause_is_written_as_pinned() -> None:
+    assert PINS["clauses"]
     for pin in PINS["clauses"]:
         assert {**pin, "text": _written(pin)} == pin

@@ -48,7 +48,12 @@ def handed_back(carried: str | None, found: str, now: str) -> str:
     if carried == found:
         return now
     data = data_token(now) if data_token(carried) == data_token(found) else data_token(carried)
-    links = links_token(now) if links_token(carried) == links_token(found) else links_token(carried)
+    # A links token vouches for the object's lists only where it is there to compare: two missing ones say nothing of the
+    # node's relationships, as no stamp carried says nothing of them (above), and as a SQL store compares them, where a
+    # null equals no null (drivine-cypher-spec#581). A node the save made has no relationships to differ from.
+    carried_links = links_token(carried)
+    vouched = found == "" if carried_links is None else carried_links == links_token(found)
+    links = links_token(now) if vouched else carried_links
     return f"{data}:{links or ''}"
 
 

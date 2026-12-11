@@ -3,7 +3,9 @@ A node's stamp: two random tokens of 64 bits, `<data>:<links>`, stored under `__
 
 The data token speaks for the node's own properties and labels, the links token for its relationships, of every type
 and in both directions. To mark a node is to replace one of its tokens. The format is drivine4j's and TypeScript's, so
-a store written from any of them is checked alike.
+a store written from any of them is checked alike. So is the Cypher that marks a node's stamp: the shared module's
+StampClauses writes it, and `drivine/backend/cypher_stamps.py` keeps a copy of its text, which marker.yaml's `nodeStamps`
+pins.
 """
 
 from __future__ import annotations

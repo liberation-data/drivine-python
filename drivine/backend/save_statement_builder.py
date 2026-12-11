@@ -13,7 +13,19 @@ from pydantic_core import to_jsonable_python
 from drivine.annotation.direction import Direction
 from drivine.backend.cypher import label_expression, quote_name
 from drivine.backend.cypher_grammar import CypherGrammar
-from drivine.backend.cypher_stamps import EXPECTED, LOCK, MADE, STAMP, changes, relink, restamp
+from drivine.backend.cypher_stamps import (
+    EXPECTED,
+    LOCK,
+    MADE,
+    STAMP,
+    changes,
+    found_of,
+    lock,
+    on_create,
+    relink,
+    restamp,
+    unmark,
+)
 from drivine.backend.save_statement import SaveStatement
 from drivine.backend.vector_writes import split_vectors, vector_clauses
 from drivine.drivine_error import DrivineError
@@ -215,25 +227,24 @@ class SaveStatementBuilder:
                 )
             return "\n".join(
                 [
-                    f"MERGE (n{labels} {id_}) ON CREATE SET n.{MADE} = true",
+                    f"MERGE (n{labels} {id_}) {on_create('n')}",
                     # Found rather than made: there already, or made by another writer at the same moment.
                     f"WITH n WHERE n.{MADE} IS NOT NULL",
                     "WITH n, '' AS _found",
                     *write,
-                    f"REMOVE n.{MADE}",
+                    f"REMOVE {unmark('n')}",
                 ]
             )
         if expected is None:
             return "\n".join(
                 [
-                    f"MERGE (n{labels} {id_}) ON CREATE SET n.{MADE} = true",
+                    f"MERGE (n{labels} {id_}) {on_create('n')}",
                     # The lock is taken unchecked too, so that what the save says it changed is true while another
                     # writer is changing the same node.
-                    f"SET n.{LOCK} = true REMOVE n.{LOCK}",
-                    f"WITH n, CASE WHEN n.{MADE} IS NOT NULL THEN '' ELSE coalesce(n.{STAMP}, "
-                    f"'{stamps.NEVER_STAMPED}') END AS _found",
+                    lock("n"),
+                    f"WITH n, {found_of('n')} AS _found",
                     *write,
-                    f"REMOVE n.{MADE}",
+                    f"REMOVE {unmark('n')}",
                 ]
             )
         self._bindings["_expected"] = expected

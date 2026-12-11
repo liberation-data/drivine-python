@@ -5,7 +5,7 @@ from typing import Any
 
 from drivine.annotation.direction import Direction
 from drivine.backend.cypher import label_expression, quote_name
-from drivine.backend.cypher_stamps import LOCK, relink
+from drivine.backend.cypher_stamps import lock, relink
 from drivine.backend.graph_statement import GraphStatement
 from drivine.backend.matched_node import MatchedNode
 from drivine.drivine_error import DrivineError
@@ -44,7 +44,7 @@ class EdgeStatements:
             ]
             parts.extend(
                 [
-                    f"SET a.{LOCK} = true, b.{LOCK} = true REMOVE a.{LOCK}, b.{LOCK}",
+                    lock("a", "b"),
                     "WITH a, b",
                     f"OPTIONAL MATCH (a)-[x:{quote_name(type)}]->(b)",
                     f"WITH a, b, count(x) AS _had, sum(CASE WHEN {' AND '.join(same)} THEN 1 ELSE 0 END) AS _same",

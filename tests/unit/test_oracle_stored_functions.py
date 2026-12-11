@@ -209,6 +209,27 @@ async def test_a_statement_is_compiled_to_call_the_function_where_the_session_ma
     assert plain.checks == [] and plain.statements == ["UPDATE t SET v = 1"], plain.run
 
 
+async def test_a_statement_calling_nulls_equal_and_the_texts_float_calls_neither_where_the_session_may_not_call_both(
+    now,
+):
+    # The flag gates <graph>_text_float, toFloat()'s, too (drivine-cypher-spec#624), which a store ensured before it
+    # lacks: the probe, which calls both, fails, and the statement is compiled again to call neither.
+    text = "CREATE (n:T {s: '1_000'}) WITH n, [null] AS a, [1] AS b RETURN [a = b, toFloat(n.s)]"
+    g = a_graph()
+    found = Session("found")
+    await OracleConnection(found, None, "s", g, "db|me").query(QuerySpecification[Any](cypher_statement(text)))
+    (written,) = found.statements
+    assert f"{g}_nulls_equal(" in written and f"{g}_text_float(" in written, written
+    missing = a_graph()
+    absent = Session(904)
+    await OracleConnection(absent, None, "s", missing, "db|me").query(QuerySpecification[Any](cypher_statement(text)))
+    assert absent.checks == [
+        f"SELECT {missing}_nulls_equal(JSON('[1]'), JSON('[1]')), {missing}_text_float('1') FROM DUAL"
+    ]
+    (written,) = absent.statements
+    assert f"{missing}_nulls_equal(" not in written and f"{missing}_text_float(" not in written, written
+
+
 async def test_an_iterator_in_a_parameter_is_bound_as_its_items_by_the_compile_again_to_call_no_function(now):
     # The statement is compiled once, then again where the session may not call the function: the second compile reads
     # the items the first did, not the iterator it emptied.

@@ -237,8 +237,9 @@ class OracleConnection(Connection):
 
     async def _calls_nulls_equal(self) -> bool:
         """
-        Whether this session may call the graph's function `<graph>_nulls_equal`, as remembered, or as calling it
-        finds. A query that fails rolls back only itself, so an open transaction is left as it was.
+        Whether this session may call the graph's function `<graph>_nulls_equal`, and `<graph>_text_float`, which the
+        compiler calls on the same flag (see `OracleStoredFunctions.check`), as remembered, or as calling them finds. A
+        query that fails rolls back only itself, so an open transaction is left as it was.
         """
         return await self._calls("nulls_equal")
 

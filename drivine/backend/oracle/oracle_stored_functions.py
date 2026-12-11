@@ -95,8 +95,9 @@ class OracleStoredFunctions:
     function. drivine4j's `OracleStoredFunctions`.
 
     Asked only by a statement that would call one (see `OracleConnection`), which calls the function to find out:
-    `<graph>_nulls_equal` and `<graph>_text_float` together by `check`, `<graph>_era`, `<graph>_era_date` and `<graph>_temporal_key` together by
-    `era_check`, and `<graph>_temporal_arith` and `<graph>_list_text` together by `temporal_arithmetic_check`. A session that may call it is remembered
+    `<graph>_nulls_equal` and `<graph>_text_float` together by `check`, `<graph>_era`, `<graph>_era_date` and
+    `<graph>_temporal_key` together by `era_check`, and `<graph>_temporal_arith` and `<graph>_list_text` together by
+    `temporal_arithmetic_check`. A session that may call it is remembered
     for the function, the database, its user and the graph, for as long as the process runs: a function dropped after
     that is not noticed, and a statement that calls it fails until the process restarts. One that may not is remembered
     for ABSENT_FOR seconds, or until the graph is ensured in this process (see `ensured`), so a store without the

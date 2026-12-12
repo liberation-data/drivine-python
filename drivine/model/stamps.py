@@ -3,7 +3,9 @@ A node's stamp: two random tokens of 64 bits, `<data>:<links>`, stored under `__
 
 The data token speaks for the node's own properties and labels, the links token for its relationships, of every type
 and in both directions. To mark a node is to replace one of its tokens. The format is drivine4j's and TypeScript's, so
-a store written from any of them is checked alike.
+a store written from any of them is checked alike. So is the Cypher that marks a node's stamp: the shared module's
+StampClauses writes it, and `drivine/backend/cypher_stamps.py` keeps a copy of its text, which marker.yaml's
+`nodeStamps` pins.
 """
 
 from __future__ import annotations
@@ -33,6 +35,11 @@ def links_token(stamp: str) -> str | None:
     return stamp[index + 1 :] if 0 <= index < len(stamp) - 1 else None
 
 
+def without_links(stamp: str) -> str:
+    """`stamp` with its data token alone: it speaks for the node's own data and for none of its relationships."""
+    return f"{data_token(stamp)}:"
+
+
 def handed_back(carried: str | None, found: str, now: str) -> str:
     """
     The stamp an object is handed back after a save. Each token is the node's new one only if what it speaks for was
@@ -44,7 +51,7 @@ def handed_back(carried: str | None, found: str, now: str) -> str:
     if carried is None:
         # A node the save made is the object's whole. Of one that was there, the object's lists didn't come from the
         # store, so it is handed the data token alone.
-        return now if found == "" else f"{data_token(now)}:"
+        return now if found == "" else without_links(now)
     if carried == found:
         return now
     data = data_token(now) if data_token(carried) == data_token(found) else data_token(carried)

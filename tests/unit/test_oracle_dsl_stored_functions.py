@@ -69,8 +69,9 @@ async def test_one_is_refused_saying_why_where_the_session_may_not_call_them_and
     session = Session(nulls_equal=(904,))
     with pytest.raises(DrivineError) as refused:
         await connection(session, g).query(counted(g))
-    assert f"calls {g}_nulls_equal, a function the Oracle graph '{g}' keeps, which this session may not call" in str(
-        refused.value
+    assert (
+        f"calls {g}_nulls_equal or {g}_text_float, a function the Oracle graph '{g}' keeps, which this session may "
+        "not call" in str(refused.value)
     )
     assert session.statements == []
 

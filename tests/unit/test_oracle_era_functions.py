@@ -259,7 +259,7 @@ async def test_a_compiled_statement_that_finds_the_lists_text_function_missing_s
     with pytest.raises(DrivineError, match=missing) as failed:
         await connection(Dropped(g), g).query(QuerySpecification[Any](cypher_statement(read)))
     assert isinstance(failed.value.__cause__, oracledb.DatabaseError)
-    with pytest.raises(DrivineError, match="store-layout/17"):
+    with pytest.raises(DrivineError, match="store-layout/18"):
         await connection(Dropped(g), g).open_cursor(CursorSpecification[Any](cypher_statement(read)))
     with pytest.raises(oracledb.DatabaseError):
         await connection(Dropped(g), g).query(QuerySpecification[Any](f"SELECT {g}_list_text(v) FROM t"))
@@ -292,12 +292,12 @@ class SyncDropped(Dropped):
 def test_the_sync_api_says_to_ensure_the_graph_where_a_compiled_statement_finds_the_lists_text_function_missing(now):
     g = a_graph()
     read = "MATCH (n) RETURN toString(n.l)"
-    with pytest.raises(DrivineError, match="store-layout/17") as failed:
+    with pytest.raises(DrivineError, match="store-layout/18") as failed:
         SyncOracleConnection(SyncDropped(g), None, "s", g, "db|me").query(
             QuerySpecification[Any](cypher_statement(read))
         )
     assert isinstance(failed.value.__cause__, oracledb.DatabaseError)
-    with pytest.raises(DrivineError, match="store-layout/17"):
+    with pytest.raises(DrivineError, match="store-layout/18"):
         SyncOracleConnection(SyncDropped(g), None, "s", g, "db|me").open_cursor(
             CursorSpecification[Any](cypher_statement(read))
         )

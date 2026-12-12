@@ -9,12 +9,9 @@ import re
 
 from drivine.drivine_error import DrivineError
 
-LIST_TEXT_SINCE = "drivine:17"
-"""The store layout that came with `<graph>_list_text` (drivine-cypher-spec#346)."""
-
-LIST_TEXT_DOCS = "https://drivine.org/store-layout/17/"
-"""What the store layout that came with `<graph>_list_text` changed, and how to ensure a graph: the same link in all
-three libraries."""
+STORE_LAYOUT_DOCS = "https://drivine.org/store-layout/18/"
+"""What a store made by an earlier version needs, and how to ensure a graph, for the store layout drivine:18
+(drivine-cypher-spec#633): the same link in all three libraries."""
 
 _POSTGRES_UNDEFINED_FUNCTION = "42883"
 _ORACLE_NO_FUNCTION = re.compile(r"ORA-(00904|06575)\b")
@@ -25,29 +22,42 @@ def list_text_name(graph: str) -> str:
     return f"{graph}_list_text"
 
 
-def missing_list_text(failure: BaseException, graph: str) -> DrivineError | None:
-    """
-    What to raise for `failure` where it says the graph `graph`'s `<graph>_list_text` is missing: on Postgres an
-    undefined function (42883), and on Oracle an identifier there is none of or a function not valid (ORA-00904,
-    ORA-06575), naming it. None for any other failure, which is raised as it is.
-    """
-    name = list_text_name(graph).lower()
+_STORE_FUNCTIONS: tuple[tuple[str, str, str], ...] = (
+    # toString() of a list of open kind (drivine-cypher-spec#346).
+    ("_list_text", "toString() of a list", "drivine:17"),
+    # toFloat() of a text that isn't a plain decimal, on Postgres (drivine-cypher-spec#633).
+    ("_to_float", "toFloat() of a text", "drivine:18"),
+)
+"""
+The graph's functions compiled SQL calls that a store made by an earlier version may lack, by the suffix of their name:
+what calls each, and the store layout it came with. A Postgres graph gains each where it is ensured.
+"""
 
-    def names_it(it: BaseException) -> bool:
-        if name not in str(it).lower():
-            return False
-        return getattr(it, "sqlstate", None) == _POSTGRES_UNDEFINED_FUNCTION or bool(
-            _ORACLE_NO_FUNCTION.search(str(it))
-        )
+
+def missing_store_function(failure: BaseException, graph: str) -> DrivineError | None:
+    """
+    What to raise for `failure` where it says one of the graph `graph`'s functions a store made by an earlier version
+    lacks is missing (see _STORE_FUNCTIONS): `<graph>_list_text`, which `toString()` of a list calls, or
+    `<graph>_to_float`, which `toFloat()` of a text calls on Postgres. On Postgres an undefined function (42883), and on
+    Oracle an identifier there is none of or a function not valid (ORA-00904, ORA-06575), naming it. None for any other
+    failure, which is raised as it is.
+    """
+
+    def missing(it: BaseException) -> tuple[str, str, str] | None:
+        text = str(it).lower()
+        if getattr(it, "sqlstate", None) != _POSTGRES_UNDEFINED_FUNCTION and not _ORACLE_NO_FUNCTION.search(str(it)):
+            return None
+        return next((entry for entry in _STORE_FUNCTIONS if f"{graph}{entry[0]}".lower() in text), None)
 
     seen: BaseException | None = failure
-    while seen is not None and not names_it(seen):
+    found = None
+    while seen is not None and (found := missing(seen)) is None:
         seen = seen.__cause__ or seen.__context__
-    if seen is None:
+    if found is None:
         return None
+    suffix, called_by, layout = found
     # Worded as drivine4j's NeedsEnsuring.missing, alike in the three libraries.
     return DrivineError(
-        f"The graph '{graph}' needs ensuring by a user with DDL rights: its function {list_text_name(graph)}, which "
-        f"toString() of a list calls, is missing (it came with the store layout {LIST_TEXT_SINCE}) - see "
-        f"{LIST_TEXT_DOCS}"
+        f"The graph '{graph}' needs ensuring by a user with DDL rights: its function {graph}{suffix}, which "
+        f"{called_by} calls, is missing (it came with the store layout {layout}) - see {STORE_LAYOUT_DOCS}"
     )

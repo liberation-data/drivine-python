@@ -31,7 +31,7 @@ def cypher_compiled(
     anything else as it is. Then the compiled statement, where it was compiled, whose `setup` readies it, each run first
     with no parameters (see CompiledCypher). On Oracle `nulls_equal_stored`, `era_stored` and
     `temporal_arithmetic_stored` say whether it may call the functions the graph is made with, its stored
-    `nulls_equal`, `era`, and `temporal_arith` and `list_text`: the compiler says which it calls; and
+    `nulls_equal` and `text_float`, `era`, and `temporal_arith` and `list_text`: the compiler says which it calls; and
     `indexed_properties` are the labelled indexes a key equality may be read through.
     """
     statement = spec.statement

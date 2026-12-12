@@ -145,6 +145,40 @@ async def test_a_store_an_earlier_layout_made_gains_what_it_lacks_at_its_provide
     await pm.execute(QuerySpecification[Any](drop))
 
 
+async def test_a_store_without_the_texts_float_says_what_to_do_until_a_providers_first_connection_makes_it(
+    pm: PersistenceManager, registry: DatabaseRegistry, factory: PersistenceManagerFactory
+):
+    # toFloat() of a text calls the graph's <graph>_to_float on Postgres since drivine:18 (drivine-cypher-spec#633),
+    # which a store made at drivine:17 lacks. Drivine for TypeScript's ListTextStoreFunction.spec, ported.
+    name = "pgstore_layout17"
+    drop = f"DROP TABLE IF EXISTS {name}_edge, {name}_node, {name}_schema CASCADE"
+    await pm.execute(QuerySpecification[Any](drop))
+    properties = dataclasses.replace(ConnectionProperties.from_env("postgres"), default_graph_path=name)
+    for it in ("postgres_layout17", "postgres_layout17_again"):
+        if registry.registered(it) is None:
+            registry.builder().with_properties(properties).register(it)
+    store = factory.get("postgres_layout17")
+    await store.execute(QuerySpecification[Any](cypher_statement("CREATE (:PgStoreFloat {s: '1_000'})")))
+    read = QuerySpecification[Any](cypher_statement("MATCH (n:PgStoreFloat) RETURN toFloat(n.s)"))
+    assert await store.query(read) == [1000]
+    # As a store an earlier version made: no text's float function. The provider has connected, and makes it no more.
+    await pm.execute(QuerySpecification[Any](f"DROP FUNCTION {name}_to_float(text)"))
+    with pytest.raises(DrivineError) as failed:
+        await store.query(read)
+    # In drivine4j's and Drivine for TypeScript's words.
+    assert str(failed.value) == (
+        f"The graph '{name}' needs ensuring by a user with DDL rights: its function {name}_to_float, which "
+        "toFloat() of a text calls, is missing (it came with the store layout drivine:18) - see "
+        "https://drivine.org/store-layout/18/"
+    )
+    # toFloat() of a number names no function, so it runs on such a store.
+    assert await store.query(QuerySpecification[Any](cypher_statement("RETURN toFloat(1)"))) == [1]
+    # A provider's first connection to a store the version before made makes it.
+    await pm.execute(QuerySpecification[Any](f"COMMENT ON TABLE {name}_node IS 'drivine:17'"))
+    assert await factory.get("postgres_layout17_again").query(read) == [1000]
+    await pm.execute(QuerySpecification[Any](drop))
+
+
 async def test_makes_a_graphs_tables_when_its_managers_first_statement_is_a_batch_in_a_transaction_of_its_own(
     pm: PersistenceManager, registry: DatabaseRegistry, factory: PersistenceManagerFactory
 ):
@@ -471,7 +505,7 @@ async def test_a_user_who_may_only_read_a_store_an_earlier_layout_made_is_told_t
         assert str(failed.value) == (
             f"The graph '{name}' needs ensuring by a user with DDL rights: its function {name}_list_text, which "
             "toString() of a list calls, is missing (it came with the store layout drivine:17) - see "
-            "https://drivine.org/store-layout/17/"
+            "https://drivine.org/store-layout/18/"
         )
         assert getattr(failed.value.root_cause, "__cause__", None) is not None
     finally:

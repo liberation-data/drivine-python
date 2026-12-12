@@ -12,12 +12,13 @@ class CompiledCypher:
     Postgres, the function a statement that writes is compiled to, which psycopg sends apart from the statement that
     calls it, as a statement with parameters is one command.
 
-    `calls_stored_nulls_equal` says whether the statement calls the function an Oracle graph is made with,
-    `<graph>_nulls_equal`, which a store made by an earlier version, or by a user who may not make a function, does not
-    have: see OracleGraph.functions, the shared module's. `calls_stored_era` says the same of the functions it renumbers
-    a year that may be BC by, `<graph>_era` and `<graph>_era_date`, and `calls_stored_temporal_arithmetic` of those the
-    compiler's `temporalArithmeticStored` flag gates: `<graph>_temporal_arith`, and `<graph>_list_text`, which
-    `toString()` of a list of open kind calls.
+    `calls_stored_nulls_equal` says whether the statement calls the functions an Oracle graph is made with that the
+    compiler's `nullsEqualStored` flag gates, `<graph>_nulls_equal`, and `<graph>_text_float`, which `toFloat()` of a
+    text calls (drivine-cypher-spec#624), which a store made by an earlier version, or by a user who may not make a
+    function, may not have: see OracleGraph.functions, the shared module's. `calls_stored_era` says the same of the
+    functions it renumbers a year that may be BC by, `<graph>_era` and `<graph>_era_date`, and
+    `calls_stored_temporal_arithmetic` of those the compiler's `temporalArithmeticStored` flag gates:
+    `<graph>_temporal_arith`, and `<graph>_list_text`, which `toString()` of a list of open kind calls.
 
     `non_finite` says whether the statement was given NaN or an infinity, so its rows may hold the numbers that stand
     for them, as drivine4j's compiler writes them on Postgres: see postgres_non_finite. The shared compiler says it of

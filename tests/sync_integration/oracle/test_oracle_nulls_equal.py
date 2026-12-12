@@ -84,15 +84,14 @@ def answer(sql: str) -> Any:
 
 
 def dropping(graph: str) -> list[str]:
-    """What drops the graph `graph`'s store, its functions among it."""
+    """What drops the graph `graph`'s store, all its functions among it (see `OracleGraph.functions`)."""
+    functions = [it.split("(", 1)[0].split()[-1] for it in OracleGraph(graph).functions]
     return [
         f"DROP PROPERTY GRAPH IF EXISTS {graph}",
         f"DROP TABLE IF EXISTS {graph}_edge PURGE",
         f"DROP TABLE IF EXISTS {graph}_node PURGE",
         f"DROP TABLE IF EXISTS {graph}_schema PURGE",
-        f"DROP FUNCTION IF EXISTS {graph}_nulls_equal",
-        f"DROP FUNCTION IF EXISTS {graph}_era",
-        f"DROP FUNCTION IF EXISTS {graph}_era_date",
+        *(f"DROP FUNCTION IF EXISTS {it}" for it in functions),
     ]
 
 
@@ -207,6 +206,27 @@ def test_a_store_without_the_function_compares_as_before_until_the_graph_is_ensu
         # A pool made again ensures the graph again, and the session is asked again at once.
         provider.end()
         assert cypher(provider, WRITE) == [["null", "null"]]
+    finally:
+        provider.end()
+
+
+def test_a_store_without_the_texts_float_calls_neither_until_the_graph_is_ensured_again(graph: str):
+    # A store ensured before drivine-cypher-spec#624 has nulls_equal and not <graph>_text_float, which the same flag
+    # gates: a statement that writes calls neither, and a read declares both. Drivine for TypeScript's
+    # OracleNullsEqual.spec, ported.
+    provider = provider_for(graph)
+    written = (
+        "CREATE (n:CyWrite {s: '1_000'}) WITH n, [null] AS a, [1] AS b RETURN [coalesce(a = b, 'null'), toFloat(n.s)]"
+    )
+    try:
+        cypher(provider, "RETURN 1")
+        run([f"DROP FUNCTION {graph}_text_float"])
+        # The narrow read of a statement that writes: a text that isn't a plain decimal is null.
+        assert cypher(provider, written) == [[False, None]]
+        assert cypher(provider, "MATCH (n:CyWrite {s: '1_000'}) RETURN toFloat(n.s) LIMIT 1") == [1000]
+        # A pool made again ensures the graph again, and the session is asked again at once.
+        provider.end()
+        assert cypher(provider, written) == [["null", 1000]]
     finally:
         provider.end()
 

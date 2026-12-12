@@ -43,7 +43,7 @@ class Cursor:
     async def execute(self, statement: str, parameters: Any = None, **_: Any) -> None:
         self.session.run.append(statement)
         self.session.bound.append(parameters)
-        if statement.startswith("SELECT ") and "_nulls_equal(JSON('[1]'), JSON('[1]')) FROM DUAL" in statement:
+        if statement.startswith("SELECT ") and "_nulls_equal(JSON('[1]'), JSON('[1]')), " in statement:
             outcome = self.session.outcomes.pop(0)
             if outcome != "found":
                 raise ora(outcome)
@@ -111,7 +111,8 @@ async def test_a_session_is_asked_once_and_a_yes_is_remembered_for_the_database_
     found = Session("found")
     assert await calls(found, g)
     assert await calls(found, g)
-    assert found.checks == [f"SELECT {g}_nulls_equal(JSON('[1]'), JSON('[1]')) FROM DUAL"]
+    # The probe calls the text's float too, which the same flag gates (drivine-cypher-spec#624).
+    assert found.checks == [f"SELECT {g}_nulls_equal(JSON('[1]'), JSON('[1]')), {g}_text_float('1') FROM DUAL"]
     # Another user is asked of its own.
     other = Session(904)
     assert not await calls(other, g, "db|you")
@@ -178,7 +179,7 @@ async def test_a_graph_without_the_function_is_warned_of_once(now, caplog: pytes
         now[0] += OracleStoredFunctions.ABSENT_FOR
         await calls(asked, g)
     assert len(asked.checks) == 2
-    warnings = [it for it in caplog.records if f"has no function {g}_nulls_equal" in it.getMessage()]
+    warnings = [it for it in caplog.records if f"has no function {g}_nulls_equal or {g}_text_float" in it.getMessage()]
     assert len(warnings) == 1, caplog.records
 
 
@@ -206,6 +207,27 @@ async def test_a_statement_is_compiled_to_call_the_function_where_the_session_ma
     plain = Session()
     await OracleConnection(plain, None, "s", a_graph(), "db|me").query(QuerySpecification[Any]("UPDATE t SET v = 1"))
     assert plain.checks == [] and plain.statements == ["UPDATE t SET v = 1"], plain.run
+
+
+async def test_a_statement_calling_nulls_equal_and_the_texts_float_calls_neither_where_the_session_may_not_call_both(
+    now,
+):
+    # The flag gates <graph>_text_float, toFloat()'s, too (drivine-cypher-spec#624), which a store ensured before it
+    # lacks: the probe, which calls both, fails, and the statement is compiled again to call neither.
+    text = "CREATE (n:T {s: '1_000'}) WITH n, [null] AS a, [1] AS b RETURN [a = b, toFloat(n.s)]"
+    g = a_graph()
+    found = Session("found")
+    await OracleConnection(found, None, "s", g, "db|me").query(QuerySpecification[Any](cypher_statement(text)))
+    (written,) = found.statements
+    assert f"{g}_nulls_equal(" in written and f"{g}_text_float(" in written, written
+    missing = a_graph()
+    absent = Session(904)
+    await OracleConnection(absent, None, "s", missing, "db|me").query(QuerySpecification[Any](cypher_statement(text)))
+    assert absent.checks == [
+        f"SELECT {missing}_nulls_equal(JSON('[1]'), JSON('[1]')), {missing}_text_float('1') FROM DUAL"
+    ]
+    (written,) = absent.statements
+    assert f"{missing}_nulls_equal(" not in written and f"{missing}_text_float(" not in written, written
 
 
 async def test_an_iterator_in_a_parameter_is_bound_as_its_items_by_the_compile_again_to_call_no_function(now):
@@ -239,7 +261,7 @@ async def test_a_cursor_is_compiled_to_call_the_function_where_the_session_may_a
 class SyncCursor(Cursor):
     def execute(self, statement: str, parameters: Any = None, **_: Any) -> None:  # type: ignore[override]
         self.session.run.append(statement)
-        if "_nulls_equal(JSON('[1]'), JSON('[1]')) FROM DUAL" in statement:
+        if "_nulls_equal(JSON('[1]'), JSON('[1]')), " in statement:
             outcome = self.session.outcomes.pop(0)
             if outcome != "found":
                 raise ora(outcome)
@@ -264,7 +286,7 @@ async def test_the_sync_api_shares_what_the_async_one_found_and_its_warning(now,
     missing = SyncSession(904)
     assert not SyncOracleConnection(missing, None, "s", g, "db|me")._calls_nulls_equal()
     assert len(missing.checks) == 1
-    warnings = [it for it in caplog.records if f"has no function {g}_nulls_equal" in it.getMessage()]
+    warnings = [it for it in caplog.records if f"has no function {g}_nulls_equal or {g}_text_float" in it.getMessage()]
     assert len(warnings) == 1, caplog.records
     # And a yes the sync API finds is the async one's too.
     other = a_graph()

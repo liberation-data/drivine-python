@@ -24,6 +24,14 @@ def nulls_equal_name(graph: str) -> str:
     return f"{graph}_nulls_equal"
 
 
+def text_float_name(graph: str) -> str:
+    """
+    The function the store keeps beside the graph `graph`'s tables that reads a text in `toFloat()` as Neo4j does
+    (drivine-cypher-spec#624): the compiler calls it on nulls_equal's flag.
+    """
+    return f"{graph}_text_float"
+
+
 def era_name(graph: str) -> str:
     """
     The function the store keeps beside the graph `graph`'s tables that renumbers the year of an ISO text as Oracle
@@ -87,8 +95,9 @@ class OracleStoredFunctions:
     function. drivine4j's `OracleStoredFunctions`.
 
     Asked only by a statement that would call one (see `OracleConnection`), which calls the function to find out:
-    `<graph>_nulls_equal` by `check`, `<graph>_era`, `<graph>_era_date` and `<graph>_temporal_key` together by
-    `era_check`, and `<graph>_temporal_arith` and `<graph>_list_text` together by `temporal_arithmetic_check`. A session that may call it is remembered
+    `<graph>_nulls_equal` and `<graph>_text_float` together by `check`, `<graph>_era`, `<graph>_era_date` and
+    `<graph>_temporal_key` together by `era_check`, and `<graph>_temporal_arith` and `<graph>_list_text` together by
+    `temporal_arithmetic_check`. A session that may call it is remembered
     for the function, the database, its user and the graph, for as long as the process runs: a function dropped after
     that is not noticed, and a statement that calls it fails until the process restarts. One that may not is remembered
     for ABSENT_FOR seconds, or until the graph is ensured in this process (see `ensured`), so a store without the
@@ -114,7 +123,11 @@ class OracleStoredFunctions:
 
     @classmethod
     def check(cls, graph: str) -> str:
-        """The query that tells whether a session may call the graph `graph`'s `<graph>_nulls_equal`: it calls it."""
+        """
+        The query that tells whether a session may call the graph `graph`'s `<graph>_nulls_equal`, and its
+        `<graph>_text_float`, which the compiler calls on the same flag (drivine-cypher-spec#624): the shared module's
+        probe, which calls both.
+        """
         return _probe(graph, "nullsEqualStored")
 
     @classmethod
@@ -215,14 +228,19 @@ def named(graph: str, function: StoredFunction) -> str:
     if function == "temporal_arithmetic":
         # The probe calls both, as the compiler calls both or neither: either may be the one missing.
         return f"{temporal_arithmetic_name(graph)} or {list_text_name(graph)}"
-    return nulls_equal_name(graph)
+    # The probe calls both, as the compiler calls both or neither: either may be the one missing (#635).
+    return f"{nulls_equal_name(graph)} or {text_float_name(graph)}"
 
 
 _NULLS_EQUAL_LOST = (
     "Until the graph is ensured by such a user, a Cypher statement that writes, or the step of a reduce(), compares two "
-    "lists or maps that hold a null and differ as JSON as false, where Cypher may give null."
+    "lists or maps that hold a null and differ as JSON as false, where Cypher may give null, and reads a text in "
+    "toFloat() that isn't a plain decimal, such as '1_000' or '0x10', as null."
 )
-"""What a statement loses where the session may not call `<graph>_nulls_equal`."""
+"""
+What a statement loses where the session may not call `<graph>_nulls_equal`, or `<graph>_text_float`, which the same
+probe calls (the compiler's `nullsEqualStored` gates both).
+"""
 
 _ERA_LOST = (
     "Until the graph is ensured by such a user, Oracle takes longer to plan a Cypher statement that reads or writes a "

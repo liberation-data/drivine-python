@@ -489,20 +489,27 @@ def test_a_user_who_may_only_read_a_store_an_earlier_layout_made_is_told_to_have
         (
             PersistenceManagerFactory(owner)
             .get("owner")
-            .execute(QuerySpecification[Any](cypher_statement("CREATE (:PgStore:Old {id: 'o1', l: [1, 2]})")))
+            .execute(
+                QuerySpecification[Any](cypher_statement("CREATE (:PgStore:Old {id: 'o1', l: [1, 2], s: '1_000'})"))
+            )
         )
-        pm.execute(QuerySpecification[Any](f"DROP FUNCTION {name}_list_text(jsonb)"))
-        pm.execute(QuerySpecification[Any](f"COMMENT ON TABLE {name}_node IS 'drivine:16'"))
+        pm.execute(QuerySpecification[Any](f"DROP FUNCTION {name}_to_float(text)"))
+        pm.execute(QuerySpecification[Any](f"COMMENT ON TABLE {name}_node IS 'drivine:17'"))
         pm.execute(QuerySpecification[Any](f"CREATE ROLE {role} LOGIN PASSWORD 'reader'"))
         pm.execute(QuerySpecification[Any](f"GRANT SELECT ON {name}_node, {name}_edge, {name}_schema TO {role}"))
         reading = PersistenceManagerFactory(reader).get("reader")
-        # Statements that call no new function still read the store.
+        # Statements that call no store function still read the store. Since drivine-cypher-spec#566 toString() of a list
+        # is written inline on Postgres and needs no store function, so the reader reads it without ensuring.
         assert reading.query(QuerySpecification[Any](cypher_statement("MATCH (n:Old) RETURN n.id"))) == ["o1"]
+        assert reading.query(QuerySpecification[Any](cypher_statement("MATCH (n:Old) RETURN toString(n.l)"))) == [
+            "[1, 2]"
+        ]
+        # toFloat() of a text calls <graph>_to_float, which came with drivine:18; a reader of an older store is told to ensure.
         with pytest.raises(DrivineError) as failed:
-            reading.query(QuerySpecification[Any](cypher_statement("MATCH (n:Old) RETURN toString(n.l)")))
+            reading.query(QuerySpecification[Any](cypher_statement("MATCH (n:Old) RETURN toFloat(n.s)")))
         assert str(failed.value) == (
-            f"The graph '{name}' needs ensuring by a user with DDL rights: its function {name}_list_text, which "
-            "toString() of a list calls, is missing (it came with the store layout drivine:17) - see "
+            f"The graph '{name}' needs ensuring by a user with DDL rights: its function {name}_to_float, which "
+            "toFloat() of a text calls, is missing (it came with the store layout drivine:18) - see "
             "https://drivine.org/store-layout/18/"
         )
         assert getattr(failed.value.root_cause, "__cause__", None) is not None

@@ -2,10 +2,12 @@ from __future__ import annotations
 
 from typing import Any
 
+from drivine import concurrency
 from drivine.backend.postgres.postgres_graph import PostgresGraph
 from drivine.backend.postgres.postgres_stored_functions import PostgresStoredFunctions
 from drivine.backend.sql.sql_graph import DEFAULT_GRAPH
 from drivine.backend.sql.store_layout import stamping
+from drivine.backend.store_statements import store_statements
 from drivine.connection.connection import Connection
 from drivine.connection.connection_provider import ConnectionProvider
 from drivine.connection.database_type import DatabaseType
@@ -55,6 +57,9 @@ class PostgresConnectionProvider(ConnectionProvider):
         self.graph_name = self.graph.name
         self._pool: Any = None
         self._tables = GraphTables(self.graph.ensuring)
+        # The pool's answer to the store's probe of <graph>_list_text, asked once: see `_list_text_stored`.
+        self._list_text: bool | None = None
+        self._probing = concurrency.Lock()
 
     async def connect(self) -> Connection:
         """
@@ -69,10 +74,41 @@ class PostgresConnectionProvider(ConnectionProvider):
         connection = await pool.getconn()
         try:
             await self._tables.ensure(lambda statement: self._ensure(connection, pool, statement))
+            stored = await self._list_text_stored(connection)
         except BaseException:
             await pool.putconn(connection)
             raise
-        return PostgresConnection(connection, pool.putconn, f"postgres.{connection.info.backend_pid}", self.graph.name)
+        return PostgresConnection(
+            connection, pool.putconn, f"postgres.{connection.info.backend_pid}", self.graph.name, stored
+        )
+
+    async def _list_text_stored(self, connection: Any) -> bool:
+        """
+        Whether `toString()` of a list of open kind calls the graph's `<graph>_list_text` on this pool's connections
+        (drivine-cypher-spec#566): where the store's probe, the module's, gives a row. It gives one where the function
+        is there and the session may call it, and Postgres's JIT won't fire on it (`jit` off, no JIT in the server, or
+        `jit_above_cost` negative or at least 10,000,000): Postgres plans that `LANGUAGE sql` function on every call,
+        and where JIT fires compiles it on every call too, some 17 ms a row (drivine-cypher-spec#697). Elsewhere a
+        statement writes the list's text out where it is read, which gives the same text. Asked once for the pool, on
+        `connection`, its first after the graph is ensured, as the module's README says; no row, or any error, leaves it
+        off. Each connection outside a transaction commits itself, so a probe that fails leaves nothing behind.
+        """
+        if self._list_text is not None:
+            return self._list_text
+        async with self._probing:
+            if self._list_text is None:
+                probes = (store_statements("postgres", self.graph.name).stored_functions or {}).get("probes", {})
+                probe = probes.get("listTextStored")
+                found = False
+                if probe is not None:
+                    try:
+                        async with connection.cursor() as cursor:
+                            await cursor.execute(probe)
+                            found = await cursor.fetchone() is not None
+                    except Exception:  # noqa: BLE001 - any error leaves it off, as the module's README says
+                        found = False
+                self._list_text = found
+            return self._list_text
 
     async def connect_unjudged(self) -> Connection:
         """
@@ -119,6 +155,8 @@ class PostgresConnectionProvider(ConnectionProvider):
         # Cleared before waiting, so a second call made meanwhile doesn't close the pool again.
         pool, self._pool = self._pool, None
         self._tables.forget()
+        # A pool closed is a new one when it opens again: asked again.
+        self._list_text = None
         if pool is not None:
             await pool.close()
 

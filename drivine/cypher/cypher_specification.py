@@ -25,6 +25,7 @@ def cypher_compiled(
     indexed_properties: Iterable[tuple[str, str]] = (),
     temporal_arithmetic_stored: bool = True,
     fail_stored: bool = False,
+    list_text_stored: bool = False,
 ) -> tuple[QuerySpecification[T], CompiledCypher | None]:
     """
     The specification, with a Cypher statement compiled to the store's SQL over the graph's tables by the shared
@@ -34,7 +35,8 @@ def cypher_compiled(
     `temporal_arithmetic_stored` say whether it may call the functions the graph is made with, its stored
     `nulls_equal` and `text_float`, `era`, and `temporal_arith` and `list_text`: the compiler says which it calls; and
     `indexed_properties` are the labelled indexes a key equality may be read through. On Postgres and Oracle
-    `fail_stored` says whether a refusal as a row reaches it calls the graph's `<graph>_fail` (see compile_cypher).
+    `fail_stored` says whether a refusal as a row reaches it calls the graph's `<graph>_fail`, and on Postgres
+    `list_text_stored` whether `toString()` of a list calls its `<graph>_list_text` (see compile_cypher).
     """
     statement = spec.statement
     if statement is None or statement.language != "CYPHER":
@@ -53,6 +55,7 @@ def cypher_compiled(
             indexed_properties,
             temporal_arithmetic_stored=temporal_arithmetic_stored,
             fail_stored=fail_stored,
+            list_text_stored=list_text_stored,
         )
     except DrivineError as error:
         if error.spec is None:

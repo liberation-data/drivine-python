@@ -12,8 +12,10 @@ from typing import Any
 import pytest
 
 from drivine.backend.postgres.postgres_stored_functions import PostgresStoredFunctions
+from drivine.backend.store_statements import store_statements
 from drivine.connection.oracle.oracle_connection_provider import OracleConnectionProvider
 from drivine.connection.postgres.postgres_connection_provider import PostgresConnectionProvider
+from drivine.cypher.shared_compiler import compile_cypher
 from drivine.manager import contention
 from drivine.manager.contention import CONTENDED_ATTEMPTS
 from drivine.schema.schema_executor import SchemaExecutor
@@ -307,3 +309,107 @@ async def test_postgres_has_every_session_ask_again_of_the_graphs_function_of_fa
     provider, _ = postgres(errors=[PostgresError("42501")])
     await provider.connect()
     assert ensured == []
+
+
+class ProbedCursor:
+    """A psycopg cursor whose probe of the graph's <graph>_list_text gives what its connection says."""
+
+    def __init__(self, connection: "ProbedConnection") -> None:
+        self.connection = connection
+
+    async def __aenter__(self) -> "ProbedCursor":
+        return self
+
+    async def __aexit__(self, *_: Any) -> None:
+        pass
+
+    async def execute(self, statement: str) -> None:
+        self.connection.statements.record(statement)
+        if self.connection.answer == "error":
+            raise PostgresError("42883")
+
+    async def fetchone(self) -> Any:
+        return {"g_list_text": "[1]"} if self.connection.answer == "row" else None
+
+
+class ProbedConnection(PostgresConnection):
+    def __init__(self, statements: Statements, answer: str) -> None:
+        super().__init__(statements)
+        self.answer = answer
+
+    def cursor(self) -> ProbedCursor:
+        return ProbedCursor(self)
+
+
+class ProbedPool(PostgresPool):
+    def __init__(self, statements: Statements, answer: str) -> None:
+        super().__init__(statements)
+        self.answer = answer
+
+    async def getconn(self) -> PostgresConnection:
+        self.out += 1
+        # Lets another first connection in, as a pool waits on the server.
+        await asyncio.sleep(0)
+        return ProbedConnection(self.statements, self.answer)
+
+
+def probed(answer: str, errors: Sequence[BaseException] = ()) -> tuple[PostgresConnectionProvider, Statements]:
+    provider = PostgresConnectionProvider("pg", "localhost", 5432, "drivine")
+    statements = Statements(provider.graph.ensuring, errors=errors)
+    provider._pool = ProbedPool(statements, answer)
+    return provider, statements
+
+
+def probes(statements: Statements) -> int:
+    return sum("current_setting('jit')" in it for it in statements.run)
+
+
+@pytest.mark.parametrize(("answer", "stored"), [("row", True), ("none", False), ("error", False)])
+async def test_postgres_asks_the_stores_probe_of_a_lists_text_once_for_a_pool_after_the_block(
+    answer: str, stored: bool
+):
+    # toString() of a list calls the graph's <graph>_list_text where the module's probe gives a row: no row, or any
+    # error, leaves it off (drivine-cypher-spec#566, liberation-data/drivine#953). Asked once, after the block.
+    provider, statements = probed(answer)
+    first = await provider.connect()
+    second = await provider.connect()
+    assert [first.list_text_stored, second.list_text_stored] == [stored, stored]
+    assert probes(statements) == 1
+    assert statements.run.index(provider.graph.ensuring) < next(
+        i for i, it in enumerate(statements.run) if "current_setting('jit')" in it
+    )
+    # A store layout migration's connection is compiled without it.
+    assert not (await provider.connect_unjudged()).list_text_stored
+
+
+async def test_postgres_asks_the_probe_once_where_the_first_connections_come_at_once():
+    provider, statements = probed("row")
+    connections = await asyncio.gather(*(provider.connect() for _ in range(3)))
+    assert [it.list_text_stored for it in connections] == [True, True, True]
+    assert probes(statements) == 1
+
+
+async def test_postgres_asks_the_probe_where_the_store_refused_the_block_for_good_and_hands_the_connection_out():
+    provider, statements = probed("error", errors=[PostgresError("42501")])
+    connection = await provider.connect()
+    assert not connection.list_text_stored
+    assert probes(statements) == 1
+
+
+async def test_postgres_asks_the_probe_again_of_a_pool_made_after_end():
+    provider, statements = probed("none")
+    pool = provider._pool
+    assert not (await provider.connect()).list_text_stored
+    await provider.end()
+    pool.answer = "row"
+    provider._pool = pool
+    assert (await provider.connect()).list_text_stored
+    assert probes(statements) == 2
+
+
+@pytest.mark.parametrize("stored", [True, False])
+def test_the_compiler_calls_the_graphs_function_of_a_lists_text_on_postgres_only_where_it_is_set(stored: bool):
+    compiled = compile_cypher("MATCH (n) RETURN toString(n.l)", {}, "POSTGRES", "g", list_text_stored=stored)
+    assert ("g_list_text(" in compiled.sql) is stored
+    probe = (store_statements("postgres", "g").stored_functions or {})["probes"]["listTextStored"]
+    assert "g_list_text(" in probe

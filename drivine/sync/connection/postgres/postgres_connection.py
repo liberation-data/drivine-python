@@ -45,11 +45,23 @@ class PostgresConnection(Connection):
     whole number past a long's range as a float. Every other statement is read as psycopg reads it.
     """
 
-    def __init__(self, connection: Any, release: Any, session_id: str, graph: str = DEFAULT_GRAPH) -> None:
+    def __init__(
+        self,
+        connection: Any,
+        release: Any,
+        session_id: str,
+        graph: str = DEFAULT_GRAPH,
+        list_text_stored: bool = False,
+    ) -> None:
+        """
+        `list_text_stored` says whether `toString()` of a list of open kind calls the graph's `<graph>_list_text`: the
+        pool's probe's (see PostgresConnectionProvider).
+        """
         self.connection = connection
         self._release = release
         self.session_id = session_id
         self.graph = graph
+        self.list_text_stored = list_text_stored
         self.result_mapper = PostgresResultMapper()
         self._in_transaction = False
 
@@ -115,10 +127,11 @@ class PostgresConnection(Connection):
             # Read once, so a compile again binds an iterator in them as its items too, not as none. A Cypher
             # statement's only: plain SQL's psycopg binds as given, so an iterable it adapts (a Multirange) stays one.
             finalized.parameters = drained(finalized.parameters)
-        sql, cypher = cypher_compiled(finalized, "POSTGRES", self.graph, fail_stored=True)
+        stored = self.list_text_stored
+        sql, cypher = cypher_compiled(finalized, "POSTGRES", self.graph, fail_stored=True, list_text_stored=stored)
         if cypher is None or not cypher.calls_stored_fail or self._keeps_fail():
             return sql, cypher
-        return cypher_compiled(finalized, "POSTGRES", self.graph)
+        return cypher_compiled(finalized, "POSTGRES", self.graph, list_text_stored=stored)
 
     def _keeps_fail(self) -> bool:
         """

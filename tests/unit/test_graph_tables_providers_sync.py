@@ -4,7 +4,9 @@ again on the same connection, and a store that will not make the tables is not a
 """
 
 import logging
+import time
 from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import pytest
@@ -193,3 +195,76 @@ def test_a_schema_statement_does_not_run_again_the_first_use_block_its_first_con
     with pytest.raises(type(failure())):
         SchemaExecutor(provider).run("CREATE INDEX x ON y (z)")
     assert statements.made == CONTENDED_ATTEMPTS
+
+
+class ProbedCursor:
+    """A psycopg cursor whose probe of the graph's <graph>_list_text gives what its pool says."""
+
+    def __init__(self, statements: Statements, answer: str) -> None:
+        self.statements = statements
+        self.answer = answer
+
+    def __enter__(self) -> "ProbedCursor":
+        return self
+
+    def __exit__(self, *_: Any) -> None:
+        pass
+
+    def execute(self, statement: str) -> None:
+        self.statements.record(statement)
+        # Gives way while it runs, as a statement sent to a database does, so another thread may ask meanwhile.
+        time.sleep(0.01)
+        if self.answer == "error":
+            raise PostgresError("42883")
+
+    def fetchone(self) -> Any:
+        # The pool's row factory is dict_row: a row is a dict, and no row is None.
+        return {"g_list_text": "[1]"} if self.answer == "row" else None
+
+
+class ProbedConnection(PostgresConnection):
+    def __init__(self, statements: Statements, answer: str) -> None:
+        super().__init__(statements)
+        self.answer = answer
+
+    def cursor(self) -> ProbedCursor:
+        return ProbedCursor(self.statements, self.answer)
+
+
+class ProbedPool(PostgresPool):
+    def __init__(self, statements: Statements, answer: str) -> None:
+        super().__init__(statements)
+        self.answer = answer
+
+    def getconn(self) -> PostgresConnection:
+        self.out += 1
+        return ProbedConnection(self.statements, self.answer)
+
+
+def probes(statements: Statements) -> int:
+    return sum("current_setting('jit')" in it for it in statements.run)
+
+
+@pytest.mark.parametrize(("answer", "stored"), [("row", True), ("none", False), ("error", False)])
+def test_postgres_asks_the_stores_probe_of_a_lists_text_once_for_a_pool_after_the_block(answer: str, stored: bool):
+    # As test_graph_tables_providers has it of the async provider (liberation-data/drivine#953).
+    provider = PostgresConnectionProvider("pg", "localhost", 5432, "drivine")
+    statements = Statements(provider.graph.ensuring, ())
+    provider._pool = ProbedPool(statements, answer)
+    first = provider.connect()
+    second = provider.connect()
+    assert [first.list_text_stored, second.list_text_stored] == [stored, stored]
+    assert probes(statements) == 1
+    assert statements.run.index(provider.graph.ensuring) < next(
+        i for i, it in enumerate(statements.run) if "current_setting('jit')" in it
+    )
+
+
+def test_postgres_asks_the_probe_once_where_the_first_connections_come_at_once_on_threads():
+    provider = PostgresConnectionProvider("pg", "localhost", 5432, "drivine")
+    statements = Statements(provider.graph.ensuring, ())
+    provider._pool = ProbedPool(statements, "row")
+    with ThreadPoolExecutor(3) as threads:
+        connections = list(threads.map(lambda _: provider.connect(), range(3)))
+    assert [it.list_text_stored for it in connections] == [True, True, True]
+    assert probes(statements) == 1

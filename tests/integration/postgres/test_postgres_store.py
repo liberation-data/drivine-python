@@ -174,7 +174,9 @@ async def test_a_pool_calls_the_graphs_function_of_a_lists_text_where_its_probe_
             f"The graph '{name}' needs ensuring by a user with DDL rights: its function {name}_list_text, which "
             "toString() of a list calls, is missing"
         )
-        # A pool first connecting to the store as it is now finds no function, and writes the text out.
+        # A pool first connecting to the store as it is now, its sessions' JIT as the server has it, finds no function
+        # and writes the text out.
+        monkeypatch.delenv("PGOPTIONS")
         assert await PersistenceManagerFactory(none).get("none").query(read) == [["[1, 2]", "[a]"]]
     finally:
         await jit_off.close()

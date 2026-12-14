@@ -145,6 +145,45 @@ async def test_a_store_an_earlier_layout_made_gains_what_it_lacks_at_its_provide
     await pm.execute(QuerySpecification[Any](drop))
 
 
+async def test_a_pool_calls_the_graphs_function_of_a_lists_text_where_its_probe_finds_it_and_jit_wont_fire_on_it(
+    pm: PersistenceManager, monkeypatch: pytest.MonkeyPatch
+):
+    # The store's probe of <graph>_list_text is asked once for a pool, and gives a row only where JIT won't fire on the
+    # function (drivine-cypher-spec#566, liberation-data/drivine#953): a pool whose sessions have JIT off calls it, so a
+    # function dropped after is missed, and the statement says what to do. A pool whose probe finds no function writes
+    # the list's text out where it is read. The text is the same either way.
+    name = "pgstore_list_text"
+    drop = f"DROP TABLE IF EXISTS {name}_edge, {name}_node, {name}_schema CASCADE"
+    await pm.execute(QuerySpecification[Any](drop))
+    properties = dataclasses.replace(ConnectionProperties.from_env("postgres"), default_graph_path=name)
+    # libpq reads the sessions' startup options from PGOPTIONS as each connection opens.
+    monkeypatch.setenv("PGOPTIONS", "-c jit=off")
+    jit_off = DatabaseRegistry()
+    jit_off.builder().with_properties(properties).register("jit_off")
+    none = DatabaseRegistry()
+    none.builder().with_properties(properties).register("none")
+    read = QuerySpecification[Any](cypher_statement("MATCH (n:PgStoreText) RETURN [toString(n.l), toString(n.s)]"))
+    try:
+        calling = PersistenceManagerFactory(jit_off).get("jit_off")
+        await calling.execute(QuerySpecification[Any](cypher_statement("CREATE (:PgStoreText {l: [1, 2], s: ['a']})")))
+        assert await calling.query(read) == [["[1, 2]", "[a]"]]
+        await pm.execute(QuerySpecification[Any](f"DROP FUNCTION {name}_list_text(jsonb)"))
+        with pytest.raises(DrivineError) as failed:
+            await calling.query(read)
+        assert str(failed.value).startswith(
+            f"The graph '{name}' needs ensuring by a user with DDL rights: its function {name}_list_text, which "
+            "toString() of a list calls, is missing"
+        )
+        # A pool first connecting to the store as it is now, its sessions' JIT as the server has it, finds no function
+        # and writes the text out.
+        monkeypatch.delenv("PGOPTIONS")
+        assert await PersistenceManagerFactory(none).get("none").query(read) == [["[1, 2]", "[a]"]]
+    finally:
+        await jit_off.close()
+        await none.close()
+        await pm.execute(QuerySpecification[Any](drop))
+
+
 async def test_a_store_without_the_texts_float_says_what_to_do_until_a_providers_first_connection_makes_it(
     pm: PersistenceManager, registry: DatabaseRegistry, factory: PersistenceManagerFactory
 ):

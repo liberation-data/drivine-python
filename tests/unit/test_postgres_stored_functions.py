@@ -212,12 +212,12 @@ class PgSession:
         return any(f"{graph}_fail(" in it for it in statements)
 
 
-async def run_pg(session: PgSession, graph: str, cypher: str) -> None:
+async def run_pg(session: PgSession, graph: str, cypher: str, list_text_stored: bool = False) -> None:
     spec = QuerySpecification[Any](cypher_statement(cypher))
     if session.sync:
-        SyncPostgresConnection(session, None, "s", graph).query(spec)
+        SyncPostgresConnection(session, None, "s", graph, list_text_stored).query(spec)
     else:
-        await PostgresConnection(session, None, "s", graph).query(spec)
+        await PostgresConnection(session, None, "s", graph, list_text_stored).query(spec)
 
 
 @pytest.mark.parametrize("sync", [False, True])
@@ -242,6 +242,21 @@ async def test_postgres_casts_where_the_store_has_no_function_and_doesnt_ask_of_
     await run_pg(session, g, MERGE_ARITHMETIC)
     assert not session.calls_fail(g)
     assert len(session.probes) == 1
+
+
+@pytest.mark.parametrize("sync", [False, True])
+@pytest.mark.parametrize("stored", [True, False])
+async def test_postgres_hands_list_text_stored_to_both_compiles_the_one_that_casts_the_message_too(
+    sync: bool, stored: bool, now: list[float]
+) -> None:
+    # Where the store has no <graph>_fail the statement is compiled again without it: that compile keeps the pool's
+    # answer of <graph>_list_text too (liberation-data/drivine#953).
+    g = a_graph()
+    session = PgSession(False, sync=sync)
+    await run_pg(session, g, "MATCH (n:T) RETURN keys(collect(n.vn)[0]), toString(n.l)", stored)
+    statement = [it for it in session.run if "has_function_privilege" not in it][-1]
+    assert f"{g}_fail(" not in statement
+    assert (f"{g}_list_text(" in statement) is stored
 
 
 @pytest.mark.parametrize("sync", [False, True])

@@ -64,10 +64,19 @@ def temporal_arithmetic_name(graph: str) -> str:
     return f"{graph}_temporal_arith"
 
 
-StoredFunction = Literal["nulls_equal", "era", "temporal_arithmetic"]
+def fail_name(graph: str) -> str:
+    """
+    The function the store keeps beside the graph `graph`'s tables that fails a statement with the compiler's message
+    as a row reaches a refusal (drivine-cypher-spec#400): the shared module's, made with the graph.
+    """
+    return f"{graph}_fail"
+
+
+StoredFunction = Literal["nulls_equal", "era", "temporal_arithmetic", "fail"]
 """
-Which of a graph's stored functions a session is asked of: `<graph>_nulls_equal`, the era functions together, or
-`<graph>_temporal_arith`. Each is asked of apart, as a store made by an earlier version may have one and not another.
+Which of a graph's stored functions a session is asked of: `<graph>_nulls_equal`, the era functions together,
+`<graph>_temporal_arith`, or `<graph>_fail`. Each is asked of apart, as a store made by an earlier version may have one
+and not another.
 """
 
 
@@ -158,6 +167,8 @@ class OracleStoredFunctions:
             return cls.era_check(graph)
         if function == "temporal_arithmetic":
             return cls.temporal_arithmetic_check(graph)
+        if function == "fail":
+            return _probe(graph, "failStored")
         return cls.check(graph)
 
     @classmethod
@@ -228,6 +239,8 @@ def named(graph: str, function: StoredFunction) -> str:
     if function == "temporal_arithmetic":
         # The probe calls both, as the compiler calls both or neither: either may be the one missing.
         return f"{temporal_arithmetic_name(graph)} or {list_text_name(graph)}"
+    if function == "fail":
+        return fail_name(graph)
     # The probe calls both, as the compiler calls both or neither: either may be the one missing (#635).
     return f"{nulls_equal_name(graph)} or {text_float_name(graph)}"
 
@@ -258,9 +271,16 @@ What a statement loses where the session may not call `<graph>_temporal_arith`, 
 probe calls (the compiler's `temporalArithmeticStored` gates both).
 """
 
+_FAIL_LOST = (
+    "Until the graph is ensured by such a user, a Cypher statement refused as a row reaches the refusal fails with "
+    "ORA-01722, which names only the first character of the refusal's message, and not with ORA-20419 and the message."
+)
+"""What a statement loses where the session may not call `<graph>_fail` (drivine-cypher-spec#400): the message."""
+
 _LOST: dict[StoredFunction, str] = {
     "nulls_equal": _NULLS_EQUAL_LOST,
     "era": _ERA_LOST,
     "temporal_arithmetic": _TEMPORAL_ARITHMETIC_LOST,
+    "fail": _FAIL_LOST,
 }
 """What a statement loses where the session may not call each function."""

@@ -8,6 +8,7 @@ import time
 from collections.abc import Callable, Mapping
 from typing import Any, TypeVar, cast
 
+from drivine.backend.postgres.postgres_stored_functions import PostgresStoredFunctions
 from drivine.backend.sql.missing_store_function import missing_store_function
 from drivine.backend.sql.sql_graph import DEFAULT_GRAPH
 from drivine.backend.sql.sql_json import to_json
@@ -16,6 +17,8 @@ from drivine.connection.postgres.postgres_result_mapper import PostgresResultMap
 from drivine.connection.postgres.postgres_spec_compiler import PostgresSpecCompiler
 from drivine.cursor.cursor_specification import CursorSpecification
 from drivine.cypher.cypher_specification import RESULT, cypher_compiled
+from drivine.cypher.shared_compiler import drained
+from drivine.cypher.sql.compiled_cypher import CompiledCypher
 from drivine.logger import log_statement
 from drivine.query.query_specification import QuerySpecification
 from drivine.sync.connection.connection import Connection
@@ -52,7 +55,7 @@ class PostgresConnection(Connection):
 
     def query(self, spec: QuerySpecification[T]) -> list[T]:
         finalized = spec.finalized_copy("SQL")
-        sql, cypher = cypher_compiled(finalized, "POSTGRES", self.graph)
+        sql, cypher = self._compiled(finalized)
         setup = cypher.setup if cypher else ()
         compiled = PostgresSpecCompiler(sql).compile()
         start = time.perf_counter()
@@ -64,7 +67,7 @@ class PostgresConnection(Connection):
                     cursor.execute(statement)
                 cursor.execute(compiled.statement, _bindable(compiled.parameters))
             except Exception as error:
-                self._raise_missing(error, cypher is not None or finalized.store_layout)
+                self._raise_missing(error, cypher is not None or finalized.store_layout, cypher is not None)
                 raise
             rows: list[Any] = cursor.fetchall() if cursor.description is not None else []
         log_statement(self.session_id, finalized, start)
@@ -81,7 +84,7 @@ class PostgresConnection(Connection):
         transaction would write nothing. The function hands its rows back whole all the same.
         """
         finalized = spec.finalized_copy("SQL")
-        sql, cypher = cypher_compiled(finalized, "POSTGRES", self.graph)
+        sql, cypher = self._compiled(finalized)
         setup = cypher.setup if cypher else ()
         compiled = PostgresSpecCompiler(sql).compile()
         try:
@@ -95,16 +98,54 @@ class PostgresConnection(Connection):
                 read_compiled(cursor, cypher is not None and cypher.non_finite, cypher is not None)
             cursor.execute(compiled.statement, _bindable(compiled.parameters))
         except Exception as error:
-            self._raise_missing(error, cypher is not None or finalized.store_layout)
+            self._raise_missing(error, cypher is not None or finalized.store_layout, cypher is not None)
             raise
         return PostgresCursor(finalized, cursor, self.result_mapper, compiled=sql is not finalized)
 
-    def _raise_missing(self, error: Exception, compiled: bool) -> None:
+    def _compiled(self, finalized: QuerySpecification[T]) -> tuple[QuerySpecification[T], CompiledCypher | None]:
+        """
+        The specification, a Cypher statement compiled for Postgres, and the compiled statement (see cypher_compiled). A
+        refusal as a row reaches it calls the graph's `<graph>_fail`, which fails with the compiler's message alone
+        (drivine-cypher-spec#400), where the statement has one and the store keeps the function: asked only of such a
+        statement, which is compiled again to cast the message to a number, as before, where it doesn't. See
+        PostgresStoredFunctions.
+        """
+        if isinstance(finalized.parameters, Mapping):
+            # Read once, so a compile again binds an iterator in them as its items too, not as none.
+            finalized.parameters = drained(finalized.parameters)
+        sql, cypher = cypher_compiled(finalized, "POSTGRES", self.graph, fail_stored=True)
+        if cypher is None or not cypher.calls_stored_fail or self._keeps_fail():
+            return sql, cypher
+        return cypher_compiled(finalized, "POSTGRES", self.graph)
+
+    def _keeps_fail(self) -> bool:
+        """
+        Whether the store keeps the graph's `<graph>_fail` and this session may execute it, as remembered or as found. A
+        probe that fails, as in a transaction an earlier statement aborted, finds none and is not remembered: the
+        statement compiled without it then fails as that transaction says.
+        """
+        key = PostgresStoredFunctions.key(self.connection.info, self.graph)
+        known = PostgresStoredFunctions.known(key)
+        if known is not None:
+            return known
+        try:
+            with self.connection.cursor() as cursor:
+                cursor.execute(PostgresStoredFunctions.probe(self.graph))
+                row = cursor.fetchone()
+        except Exception:  # noqa: BLE001 - a probe that fails finds none, and the statement says why it failed
+            return False
+        return PostgresStoredFunctions.found(key, bool(row and row["found"]))
+
+    def _raise_missing(self, error: Exception, compiled: bool, cypher: bool = False) -> None:
         """
         Raises what says to ensure the graph where `error`, of a compiled statement or the object manager's own (whose
         fragment of a query DSL order by div() calls the text's float), is the store's for a function the graph's store
-        doesn't have: see missing_store_function. Returns for any other failure, raised as it is.
+        doesn't have: see missing_store_function. Returns for any other failure, raised as it is. Where `error`, of a
+        compiled Cypher statement, says the graph's `<graph>_fail`, found before, was dropped or revoked since, the next
+        statement asks again (see PostgresStoredFunctions).
         """
+        if cypher and PostgresStoredFunctions.gone(error, self.graph):
+            PostgresStoredFunctions.dropped(self.graph)
         missing = missing_store_function(error, self.graph) if compiled else None
         if missing is not None:
             raise missing from error

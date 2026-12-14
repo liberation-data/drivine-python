@@ -100,8 +100,10 @@ compares two lists or maps that may hold a null (see
 `<graph>_era_date`, by which it renumbers a year before 1 between Cypher's numbering and Oracle's as it reads and writes
 a date or a moment, `<graph>_temporal_arith`, which works out `+`, `-`, `*` and `/` of a temporal value read from
 the store, and `<graph>_list_text`, by which `toString()` writes a list whose kind the statement leaves open, such as a
-property's, as Neo4j writes it (`[1, a]`), and `<graph>_text_float`, which reads a text for `toFloat()` as Neo4j does
-(`'1_000'`, `'0x10'`, `'1.5F'`). drivine4j and Drivine for TypeScript make them byte for byte alike. Making them takes
+property's, as Neo4j writes it (`[1, a]`), `<graph>_text_float`, which reads a text for `toFloat()` as Neo4j does
+(`'1_000'`, `'0x10'`, `'1.5F'`), and `<graph>_fail`, which fails a statement refused only as a row reaches the refusal
+(`keys()` of a list, arithmetic of a truth value, a read of a node the statement deleted) with `ORA-20419` and the
+refusal's own message. drivine4j and Drivine for TypeScript make them byte for byte alike. Making them takes
 `CREATE PROCEDURE`, which the `RESOURCE` role grants, as well as the `CREATE TABLE` the tables take. A store an earlier
 version made gains those it lacks the next time a pool first connects to the graph. Where the user that makes the graph
 may not make a function, the graph is made without them, and Drivine logs a warning once for the graph when a statement
@@ -114,7 +116,10 @@ functions, a statement gives the same rows, renumbering a year inline, but Oracl
 arithmetic: seconds, and over a minute for a moment two `CALL`s deep. Without `<graph>_temporal_arith` or
 `<graph>_list_text`, which are looked for together, a statement works temporal arithmetic out, and writes a list's text,
 inline, but arithmetic on a temporal value read from the store, of a kind the statement doesn't know, fails by name
-([drivine4j#418](https://github.com/liberation-data/drivine4j/issues/418)). A statement of the query DSL that would call one
+([drivine4j#418](https://github.com/liberation-data/drivine4j/issues/418)). Without `<graph>_fail`, such a refusal fails
+the same statements at the same rows by reading its message as a number: `ORA-01722`, which names only the message's
+first character ([drivine-cypher-spec#400](https://github.com/liberation-data/drivine-cypher-spec/issues/400)); ensure
+the graph once to have the message. A statement of the query DSL that would call one
 the session may not call (a comparison of a list or a map that holds a null with another, or an order by arithmetic of
 a property, which may hold a date) is refused with a `DrivineError` that names it, where compiled Cypher is compiled
 again without a comparison's function.
@@ -205,7 +210,12 @@ made is brought up to date as a pool first connects, by a user who may make tabl
 may only read it gets a `DrivineError` from `toFloat()` of a text, or `toString()` of a list, naming the function it
 calls: `<graph>_to_float`, which came with store layout `drivine:18`, or `<graph>_list_text`, which came with
 `drivine:17` (see [drivine.org/store-layout/18](https://drivine.org/store-layout/18/)). A statement of the object
-manager's says so too: an order of the query DSL by `div()` calls `<graph>_to_float`. Postgres is a graph store
+manager's says so too: an order of the query DSL by `div()` calls `<graph>_to_float`. A statement refused only as a row
+reaches the refusal (`keys()` of a list, arithmetic of a truth value, a read of a node the statement deleted) fails with
+the refusal's own message once the store has `<graph>_fail`, which ensuring the graph makes where the user may make a
+function; a store without it, made before it and not ensured since, or a user without `EXECUTE` on it, fails the same
+statements at the same rows with `invalid input syntax for type integer: "<message> …"`, the message cast to a number
+([drivine-cypher-spec#400](https://github.com/liberation-data/drivine-cypher-spec/issues/400)). Postgres is a graph store
 like the others, so a schema catalog that names no database applies to it too, and makes its indexes at startup.
 
 **How a graph is stored.** drivine4j's store, byte for byte, so the JVM, Node and Python read and write one graph:

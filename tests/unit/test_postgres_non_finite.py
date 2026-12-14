@@ -280,7 +280,9 @@ class SyncClient(Client):
 def compiled_as(monkeypatch: pytest.MonkeyPatch, module: Any, non_finite: bool, prelude: str | None) -> None:
     """Has the connection of `module` compile each Cypher statement to `SELECT 2`, with `non_finite` as given."""
 
-    def compiled(spec: QuerySpecification[Any], *_: Any) -> tuple[QuerySpecification[Any], CompiledCypher | None]:
+    def compiled(
+        spec: QuerySpecification[Any], *_: Any, **__: Any
+    ) -> tuple[QuerySpecification[Any], CompiledCypher | None]:
         if spec.statement is None or spec.statement.language != "CYPHER":
             return spec, None
         sql = QuerySpecification[Any](Statement("SELECT 2", "SQL"))

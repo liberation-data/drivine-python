@@ -19,6 +19,8 @@ class CompiledCypher:
     functions it renumbers a year that may be BC by, `<graph>_era` and `<graph>_era_date`, and
     `calls_stored_temporal_arithmetic` of those the compiler's `temporalArithmeticStored` flag gates:
     `<graph>_temporal_arith`, and `<graph>_list_text`, which `toString()` of a list of open kind calls.
+    `calls_stored_fail` says whether it, or a statement run before it, calls `<graph>_fail`, which a refusal as a row
+    reaches it calls on Postgres and Oracle where the compiler is asked to (drivine-cypher-spec#400).
 
     `non_finite` says whether the statement was given NaN or an infinity, so its rows may hold the numbers that stand
     for them, as drivine4j's compiler writes them on Postgres: see postgres_non_finite. The shared compiler says it of
@@ -31,4 +33,5 @@ class CompiledCypher:
     calls_stored_nulls_equal: bool = False
     calls_stored_era: bool = False
     calls_stored_temporal_arithmetic: bool = False
+    calls_stored_fail: bool = False
     non_finite: bool = False

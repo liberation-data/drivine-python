@@ -124,14 +124,17 @@ def compile_cypher(
     era_stored: bool = True,
     indexed_properties: Iterable[tuple[str, str]] = (),
     temporal_arithmetic_stored: bool = True,
+    fail_stored: bool = False,
 ) -> CompiledCypher:
     """
     The statement compiled to the store's SQL over the graph's tables, with the values its parameters are bound to. On
     Oracle `nulls_equal_stored`, `era_stored` and `temporal_arithmetic_stored` say whether it may call the functions the
     graph is made with, and
     `indexed_properties`, each a label and a property, are the labelled indexes a key equality may be read through (see
-    oracle_indexed_properties). A statement the compiler refuses is a DrivineError with the compiler's message, as the
-    spec's refusals pin it.
+    oracle_indexed_properties). On Postgres and Oracle `fail_stored` says whether a refusal as a row reaches it calls
+    the graph's `<graph>_fail`, which fails with the compiler's message (drivine-cypher-spec#400); left out, it doesn't,
+    and the statement fails by reading the message as a number. A statement the compiler refuses is a DrivineError
+    with the compiler's message, as the spec's refusals pin it.
     """
     request = json.dumps(
         {
@@ -143,6 +146,7 @@ def compile_cypher(
                 era_stored,
                 sorted(set(indexed_properties)),
                 temporal_arithmetic_stored=temporal_arithmetic_stored,
+                fail_stored=fail_stored,
             ),
             "cypher": cypher,
             "parameters": written(parameters),
@@ -161,15 +165,29 @@ def compile_cypher(
     for warning in warnings:
         logger.warning(warning)
     stored: dict[str, Any] = answer.get("storedFunctions") or {}
+    setup = tuple(answer.get("setup") or ())
     return CompiledCypher(
         sql=answer["sql"],
         parameters=decoded(answer["parameters"]),
-        setup=tuple(answer.get("setup") or ()),
+        setup=setup,
         calls_stored_nulls_equal=bool(stored.get("nullsEqual", False)),
         calls_stored_era=bool(stored.get("era", False)),
         calls_stored_temporal_arithmetic=bool(stored.get("temporalArithmetic", False)),
+        calls_stored_fail=_calls_fail(stored, store, graph, (answer["sql"], *setup)),
         non_finite=bool(answer.get("nonFinite", False)),
     )
+
+
+def _calls_fail(stored: Mapping[str, Any], store: SharedStore, graph: str, statements: Iterable[str]) -> bool:
+    """
+    Whether the statements, a compiled statement and those run before it, call the graph `graph`'s `<graph>_fail`:
+    read from their SQL, as drivine4j reads it, since the compiler may write a failure into SQL it then sets aside,
+    which Oracle's flag still counts. On Postgres a write's guard over values only the row tells is a statement run
+    before it, and the answer has no flag.
+    """
+    call = f"{graph}_fail("
+    flagged = bool(stored.get("fail", store == "POSTGRES"))
+    return flagged and any(call in it for it in statements)
 
 
 FragmentPart = Literal["condition", "value", "order"]
@@ -514,6 +532,7 @@ def _graph(
     era_stored: bool,
     indexed_properties: Sequence[tuple[str, str]] = (),
     temporal_arithmetic_stored: bool = True,
+    fail_stored: bool = False,
 ) -> dict[str, Any]:
     """
     The graph as the request has it: Oracle's options only on Oracle, where they mean something. `indexed_properties`,
@@ -522,7 +541,8 @@ def _graph(
     "Fragments"); Postgres's and SQLite's answer it without being told.
     """
     if store != "ORACLE":
-        return {"name": graph}
+        # Only where it is asked for, so a request without it is as it was.
+        return {"name": graph, "failStored": True} if store == "POSTGRES" and fail_stored else {"name": graph}
     # Each value a statement returns as its text in Oracle's extended JSON: a read's rows a CLOB each
     # (oracleReadsAsText), a write's all in one row (oracleRowsAsText), as Drivine for TypeScript asks. Oracle keeps a
     # document updated in place as OSON version 2, which python-oracledb's thin mode can't read (DPY-3021,
@@ -534,6 +554,7 @@ def _graph(
         "nullsEqualStored": nulls_equal_stored,
         "eraStored": era_stored,
         "temporalArithmeticStored": temporal_arithmetic_stored,
+        **({"failStored": True} if fail_stored else {}),
         "oracleReencodeJson": True,
         "oracleRowsAsText": True,
         "oracleReadsAsText": True,

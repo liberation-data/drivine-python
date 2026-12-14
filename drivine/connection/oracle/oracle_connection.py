@@ -28,6 +28,7 @@ from drivine.connection.oracle.oracle_spec_compiler import OracleSpecCompiler
 from drivine.cursor.cursor_specification import CursorSpecification
 from drivine.cypher.cypher_specification import cypher_compiled
 from drivine.cypher.shared_compiler import drained
+from drivine.cypher.sql.compiled_cypher import CompiledCypher
 from drivine.drivine_error import DrivineError
 from drivine.logger import log_statement
 from drivine.query.query_specification import QuerySpecification
@@ -147,7 +148,9 @@ class OracleConnection(Connection):
         OracleStoredFunctions. It is compiled knowing the graph's labelled indexes, so a key equality is read through
         one (see oracle_indexed_properties). On an Oracle older than 23.9, which has no UUID() for randomUUID(), plain
         SQL runs, and Cypher is refused with why. The object manager's own statement that calls one is refused where the
-        session may not call it (see `_callable`).
+        session may not call it (see `_callable`). A refusal as a row reaches it calls the graph's `<graph>_fail`, so
+        Oracle fails with ORA-20419 and the compiler's message rather than ORA-01722 (drivine-cypher-spec#400), where
+        the session may call it.
         """
         if self.cypher_refusal and finalized.statement is not None and finalized.statement.language == "CYPHER":
             raise DrivineError(self.cypher_refusal, finalized)
@@ -156,7 +159,7 @@ class OracleConnection(Connection):
             finalized.parameters = drained(finalized.parameters)
         cypher = finalized.statement is not None and finalized.statement.language == "CYPHER"
         indexed = await self._indexed() if cypher else oracle_indexed_properties.NONE
-        sql, compiled = cypher_compiled(finalized, "ORACLE", self.graph, indexed_properties=indexed)
+        sql, compiled = cypher_compiled(finalized, "ORACLE", self.graph, indexed_properties=indexed, fail_stored=True)
         if compiled is None:
             if finalized.stored_functions is not None:
                 await self._callable(finalized.stored_functions, finalized)
@@ -165,17 +168,28 @@ class OracleConnection(Connection):
         nulls_equal = not compiled.calls_stored_nulls_equal or await self._calls_nulls_equal()
         era = not compiled.calls_stored_era or await self._calls_era()
         arithmetic = not compiled.calls_stored_temporal_arithmetic or await self._calls("temporal_arithmetic")
-        if nulls_equal and era and arithmetic:
+        fail = not compiled.calls_stored_fail or await self._calls("fail")
+        if nulls_equal and era and arithmetic and fail:
             return sql
-        return cypher_compiled(
-            finalized,
-            "ORACLE",
-            self.graph,
-            nulls_equal_stored=nulls_equal,
-            era_stored=era,
-            indexed_properties=indexed,
-            temporal_arithmetic_stored=arithmetic,
-        )[0]
+
+        def again(fail_stored: bool) -> tuple[QuerySpecification[T], CompiledCypher | None]:
+            return cypher_compiled(
+                finalized,
+                "ORACLE",
+                self.graph,
+                nulls_equal_stored=nulls_equal,
+                era_stored=era,
+                indexed_properties=indexed,
+                temporal_arithmetic_stored=arithmetic,
+                fail_stored=fail_stored,
+            )
+
+        recompiled, recompiler = again(fail)
+        # Compiled without a function it calls, a statement may refuse a row where it didn't, as a year read inline that
+        # the store can't hold: it calls the function of failure only where the session may call it.
+        if not fail or recompiler is None or not recompiler.calls_stored_fail or await self._calls("fail"):
+            return recompiled
+        return again(False)[0]
 
     async def _indexed(self) -> oracle_indexed_properties.IndexedProperties:
         """

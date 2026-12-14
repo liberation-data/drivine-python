@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from drivine.backend.postgres.postgres_graph import PostgresGraph
+from drivine.backend.postgres.postgres_stored_functions import PostgresStoredFunctions
 from drivine.backend.sql.sql_graph import DEFAULT_GRAPH
 from drivine.backend.sql.store_layout import stamping
 from drivine.connection.connection import Connection
@@ -91,6 +92,7 @@ class PostgresConnectionProvider(ConnectionProvider):
         assert isinstance(connection, PostgresConnection)
         statement = self.graph.ensuring
         await when_not_contended(lambda: connection.connection.execute(statement), ddl_deadlocked)
+        PostgresStoredFunctions.ensured(self.graph.name)
 
     def stamp_statement(self) -> tuple[str, dict[str, Any]]:
         """
@@ -110,6 +112,8 @@ class PostgresConnectionProvider(ConnectionProvider):
             "postgres", graph.name, graph.tables_made, PostgresConnection(connection, pool.putconn, "", graph.name)
         )
         await when_not_contended(lambda: connection.execute(statement), ddl_deadlocked)
+        # Ensured, the store has <graph>_fail where the user may make it: asked again.
+        PostgresStoredFunctions.ensured(graph.name)
 
     async def end(self) -> None:
         # Cleared before waiting, so a second call made meanwhile doesn't close the pool again.

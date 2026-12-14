@@ -221,7 +221,11 @@ async def test_a_statement_that_writes_a_lists_text_calls_the_graphs_function_on
     await connection(session, g).query(QuerySpecification[Any](cypher_statement("MATCH (n) RETURN toString(n.l)")))
     (written,) = session.statements
     assert (f"{g}_list_text(" in written) == (arithmetic == "found"), written
-    assert session.checks == [OracleStoredFunctions.temporal_arithmetic_check(g)]
+    # Compiled again without it, the statement writes the list's text inline, which refuses an item it can't write
+    # there yet (a text past 4,000 bytes, a map, a list nested deeper) by the graph's <graph>_fail: the session is then
+    # asked of that too (drivine-cypher-spec#400).
+    fail = [] if arithmetic == "found" else [OracleStoredFunctions.checked(g, "fail")]
+    assert session.checks == [OracleStoredFunctions.temporal_arithmetic_check(g), *fail]
     assert f"{g}_list_text(JSON('[1]'))" in session.checks[0]
 
 

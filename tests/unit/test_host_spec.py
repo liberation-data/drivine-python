@@ -298,7 +298,9 @@ def column(value: Any) -> str:
 def compiled_as(monkeypatch: pytest.MonkeyPatch, module: Any, sql: str, parameters: Any, non_finite: bool) -> None:
     """Has the connection of `module` compile each Cypher statement to `sql`, saying `non_finite` of it."""
 
-    def compiled(spec: QuerySpecification[Any], *_: Any) -> tuple[QuerySpecification[Any], CompiledCypher | None]:
+    def compiled(
+        spec: QuerySpecification[Any], *_: Any, **__: Any
+    ) -> tuple[QuerySpecification[Any], CompiledCypher | None]:
         if spec.statement is None or spec.statement.language != "CYPHER":
             return spec, None
         return QuerySpecification[Any](Statement(sql, "SQL")).bind(parameters), CompiledCypher(

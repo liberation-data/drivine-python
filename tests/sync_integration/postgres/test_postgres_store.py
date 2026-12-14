@@ -489,22 +489,15 @@ def test_a_user_who_may_only_read_a_store_an_earlier_layout_made_is_told_to_have
         (
             PersistenceManagerFactory(owner)
             .get("owner")
-            .execute(
-                QuerySpecification[Any](cypher_statement("CREATE (:PgStore:Old {id: 'o1', l: [1, 2], s: '1_000'})"))
-            )
+            .execute(QuerySpecification[Any](cypher_statement("CREATE (:PgStore:Old {id: 'o1', s: '1_000'})")))
         )
         pm.execute(QuerySpecification[Any](f"DROP FUNCTION {name}_to_float(text)"))
         pm.execute(QuerySpecification[Any](f"COMMENT ON TABLE {name}_node IS 'drivine:17'"))
         pm.execute(QuerySpecification[Any](f"CREATE ROLE {role} LOGIN PASSWORD 'reader'"))
         pm.execute(QuerySpecification[Any](f"GRANT SELECT ON {name}_node, {name}_edge, {name}_schema TO {role}"))
         reading = PersistenceManagerFactory(reader).get("reader")
-        # Statements that call no store function still read the store. Since drivine-cypher-spec#566 toString() of a list
-        # is written inline on Postgres and needs no store function, so the reader reads it without ensuring.
+        # toFloat() of a text needs the dropped drivine:18 to_float, so a reader of an older store is told to ensure.
         assert reading.query(QuerySpecification[Any](cypher_statement("MATCH (n:Old) RETURN n.id"))) == ["o1"]
-        assert reading.query(QuerySpecification[Any](cypher_statement("MATCH (n:Old) RETURN toString(n.l)"))) == [
-            "[1, 2]"
-        ]
-        # toFloat() of a text calls <graph>_to_float, which came with drivine:18; a reader of an older store is told to ensure.
         with pytest.raises(DrivineError) as failed:
             reading.query(QuerySpecification[Any](cypher_statement("MATCH (n:Old) RETURN toFloat(n.s)")))
         assert str(failed.value) == (

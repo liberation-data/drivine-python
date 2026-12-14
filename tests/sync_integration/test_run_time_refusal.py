@@ -25,6 +25,7 @@ from drivine.sync import (
     cypher_statement,
 )
 from tests.sync_integration.conftest import ORACLE, POSTGRES
+from tests.sync_integration.sql.new_graph import drop_graph
 
 STORES = [
     pytest.param("postgres", marks=pytest.mark.skipif(not POSTGRES, reason="Postgres is not configured.")),
@@ -142,12 +143,7 @@ def store(request: pytest.FixtureRequest) -> Iterator[Store]:
     yield on
     pm = on.admin()
     for graph in on.graphs:
-        if on.postgres:
-            sql(pm, f"DROP TABLE IF EXISTS {graph}_edge, {graph}_node, {graph}_schema CASCADE")
-        else:
-            sql(pm, f"DROP PROPERTY GRAPH IF EXISTS {graph}")
-            for table in ("edge", "node", "schema"):
-                sql(pm, f"DROP TABLE IF EXISTS {graph}_{table} PURGE")
+        drop_graph(pm, graph)
     for registry in on.registries:
         registry.close()
 

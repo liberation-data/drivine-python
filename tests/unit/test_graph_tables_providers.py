@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 
+from drivine.backend.postgres.postgres_stored_functions import PostgresStoredFunctions
 from drivine.connection.oracle.oracle_connection_provider import OracleConnectionProvider
 from drivine.connection.postgres.postgres_connection_provider import PostgresConnectionProvider
 from drivine.manager import contention
@@ -290,3 +291,19 @@ async def test_a_schema_statement_does_not_run_again_the_first_use_block_whose_l
     with pytest.raises(RuntimeError, match="ORA-00054"):
         await SchemaExecutor(provider).run("CREATE INDEX x ON y (z)")
     assert statements.made == 1
+
+
+async def test_postgres_has_every_session_ask_again_of_the_graphs_function_of_failure_once_the_block_made_it(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    # A store ensured has <graph>_fail where the user may make it: a session that found none asks again
+    # (drivine-cypher-spec#400). One whose block was refused made nothing, and is not.
+    ensured: list[str] = []
+    monkeypatch.setattr(PostgresStoredFunctions, "ensured", ensured.append)
+    provider, _ = postgres()
+    await provider.connect()
+    assert ensured == [provider.graph.name]
+    ensured.clear()
+    provider, _ = postgres(errors=[PostgresError("42501")])
+    await provider.connect()
+    assert ensured == []

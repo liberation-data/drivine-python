@@ -535,7 +535,8 @@ def _graph(
     fail_stored: bool = False,
 ) -> dict[str, Any]:
     """
-    The graph as the request has it: Oracle's options only on Oracle, where they mean something. `indexed_properties`,
+    The graph as the request has it: Oracle's options only on Oracle, where they mean something, and `failStored` on
+    Postgres and Oracle, where it is asked for. `indexed_properties`,
     each a label and a property its index is made over, is written where there are any: Oracle's indexes are a label's,
     so the module writes an equality with a value through that index only where it is told it is there (its README,
     "Fragments"); Postgres's and SQLite's answer it without being told.

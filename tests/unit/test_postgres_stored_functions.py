@@ -17,6 +17,7 @@ from drivine.backend.postgres import postgres_stored_functions
 from drivine.backend.postgres.postgres_stored_functions import PostgresStoredFunctions
 from drivine.connection.oracle.oracle_connection import OracleConnection
 from drivine.connection.postgres.postgres_connection import PostgresConnection
+from drivine.cursor.cursor_specification import CursorSpecification
 from drivine.cypher.shared_compiler import compile_cypher
 from drivine.sync.connection.oracle.oracle_connection import OracleConnection as SyncOracleConnection
 from drivine.sync.connection.postgres.postgres_connection import PostgresConnection as SyncPostgresConnection
@@ -191,6 +192,17 @@ class PgSession:
     def cursor(self, **_: Any) -> AsyncCursor:
         return SyncCursor(self) if self.sync else AsyncCursor(self)
 
+    def execute(self, statement: str, parameters: Any = None) -> Any:
+        """What a cursor opened after a write's setup runs that setup by, outside a cursor."""
+        AsyncCursor(self).ran(statement, parameters)
+        if self.sync:
+            return None
+
+        async def done() -> None:
+            return None
+
+        return done()
+
     @property
     def probes(self) -> list[str]:
         return [it for it in self.run if "has_function_privilege" in it]
@@ -264,6 +276,46 @@ async def test_postgres_asks_again_once_a_statement_finds_the_function_dropped_o
     session.failure = None
     session.run.clear()
     await run_pg(session, g, KEYS_OF_LIST)
+    assert len(session.probes) == 1
+    assert not session.calls_fail(g)
+
+
+async def open_pg(session: PgSession, graph: str, cypher: str) -> None:
+    spec = CursorSpecification[Any](cypher_statement(cypher))
+    if session.sync:
+        SyncPostgresConnection(session, None, "s", graph).open_cursor(spec)
+    else:
+        await PostgresConnection(session, None, "s", graph).open_cursor(spec)
+
+
+@pytest.mark.parametrize("sync", [False, True])
+@pytest.mark.parametrize("found", [True, False])
+@pytest.mark.parametrize("cypher", [KEYS_OF_LIST, MERGE_ARITHMETIC], ids=["server-side", "after-setup"])
+async def test_postgres_opens_a_cursor_on_a_statement_compiled_as_a_query_compiles_it(
+    sync: bool, found: bool, cypher: str, now: list[float]
+) -> None:
+    # A read is a server-side cursor; a write's guard, which calls the function, is a setup run before its cursor.
+    setup = compile_cypher(cypher, {}, "POSTGRES", "g", fail_stored=True).setup
+    assert any("g_fail(" in it for it in setup) is (cypher == MERGE_ARITHMETIC)
+    g = a_graph()
+    session = PgSession(found, sync=sync)
+    await open_pg(session, g, cypher)
+    await open_pg(session, g, cypher)
+    assert session.calls_fail(g) is found
+    assert len(session.probes) == 1
+
+
+@pytest.mark.parametrize("sync", [False, True])
+async def test_postgres_asks_again_once_a_cursors_setup_finds_the_function_dropped(sync: bool) -> None:
+    g = a_graph()
+    session = PgSession(True, False, sync=sync)
+    await open_pg(session, g, MERGE_ARITHMETIC)
+    session.failure = Error(f"function {g}_fail(text) does not exist", "42883")
+    with pytest.raises(Error):
+        await open_pg(session, g, MERGE_ARITHMETIC)
+    session.failure = None
+    session.run.clear()
+    await open_pg(session, g, MERGE_ARITHMETIC)
     assert len(session.probes) == 1
     assert not session.calls_fail(g)
 

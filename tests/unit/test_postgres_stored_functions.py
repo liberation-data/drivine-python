@@ -9,6 +9,8 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from psycopg.types.multirange import Multirange
+from psycopg.types.range import Range
 
 from drivine import QuerySpecification, cypher_statement
 from drivine.backend.postgres import postgres_stored_functions
@@ -138,10 +140,11 @@ class AsyncCursor:
         pass
 
     async def execute(self, statement: str, parameters: Any = None) -> None:
-        self.ran(statement)
+        self.ran(statement, parameters)
 
-    def ran(self, statement: str) -> None:
+    def ran(self, statement: str, parameters: Any = None) -> None:
         self.session.run.append(statement)
+        self.session.bound.append(parameters)
         if "has_function_privilege" in statement:
             outcome = self.session.outcomes.pop(0)
             if isinstance(outcome, Exception):
@@ -165,7 +168,7 @@ class SyncCursor(AsyncCursor):
         pass
 
     def execute(self, statement: str, parameters: Any = None) -> None:  # type: ignore[override]
-        self.ran(statement)
+        self.ran(statement, parameters)
 
     def fetchone(self) -> Any:  # type: ignore[override]
         return self.row
@@ -180,6 +183,7 @@ class PgSession:
     def __init__(self, *outcomes: bool | Exception, sync: bool = False, user: str = "me") -> None:
         self.outcomes = list(outcomes)
         self.run: list[str] = []
+        self.bound: list[Any] = []
         self.sync = sync
         self.failure: Exception | None = None
         self.info = SimpleNamespace(host="pg", port=5432, dbname="db", user=user)
@@ -264,6 +268,21 @@ async def test_postgres_asks_again_once_a_statement_finds_the_function_dropped_o
     assert not session.calls_fail(g)
 
 
+@pytest.mark.parametrize("sync", [False, True])
+async def test_postgres_binds_a_plain_sql_statements_parameters_as_given(sync: bool) -> None:
+    # Only a Cypher statement, which may be compiled twice, has its iterators read into lists: psycopg adapts an
+    # iterable of its own, as a Multirange, which a list of its items would bind as an array of ranges.
+    multirange = Multirange([Range(1, 3)])
+    session = PgSession(sync=sync)
+    spec = QuerySpecification[Any]("SELECT $m").bind({"m": multirange})
+    if sync:
+        SyncPostgresConnection(session, None, "s", a_graph()).query(spec)
+    else:
+        await PostgresConnection(session, None, "s", a_graph()).query(spec)
+    assert session.bound[-1]["m"] is multirange
+    assert session.probes == []
+
+
 class OracleSession:
     """Enough of a python-oracledb connection to compile a statement and record what runs."""
 
@@ -307,3 +326,43 @@ async def test_oracle_calls_the_function_only_where_the_session_may(
         )
     assert ("g_fail(" in compiled.statement.text) is callable_
     assert asked == ["fail"]
+
+
+@pytest.mark.parametrize("sync", [False, True])
+@pytest.mark.parametrize("callable_", [True, False])
+async def test_oracle_asks_of_the_function_once_more_where_a_compile_again_newly_calls_it(
+    sync: bool, callable_: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # toString() of a list of open kind calls <graph>_list_text; compiled again without it, where the session may not
+    # call it, the list's text is written inline, which refuses an item it can't write by <graph>_fail: called only
+    # where the session may.
+    asked: list[str] = []
+    connection_type: Any = SyncOracleConnection if sync else OracleConnection
+
+    def answer(function: str) -> bool:
+        asked.append(function)
+        return function == "fail" and callable_
+
+    if sync:
+        monkeypatch.setattr(connection_type, "_calls", lambda self, function: answer(function))
+    else:
+
+        async def calls(self: Any, function: str) -> bool:
+            return answer(function)
+
+        monkeypatch.setattr(connection_type, "_calls", calls)
+    connection = connection_type(OracleSession(), None, "s", "g", "db|me")
+    spec = QuerySpecification[Any](cypher_statement("MATCH (n) RETURN toString(n.l)")).finalized_copy("SQL")
+    if sync:
+        monkeypatch.setattr(connection, "_indexed", lambda: ())
+        compiled = connection._compiled(spec)
+    else:
+
+        async def indexed() -> Any:
+            return ()
+
+        monkeypatch.setattr(connection, "_indexed", indexed)
+        compiled = await connection._compiled(spec)
+    assert "g_list_text(" not in compiled.statement.text
+    assert ("g_fail(" in compiled.statement.text) is callable_
+    assert asked == ["temporal_arithmetic", "fail"]

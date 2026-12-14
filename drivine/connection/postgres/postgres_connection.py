@@ -108,8 +108,10 @@ class PostgresConnection(Connection):
         statement, which is compiled again to cast the message to a number, as before, where it doesn't. See
         PostgresStoredFunctions.
         """
-        if isinstance(finalized.parameters, Mapping):
-            # Read once, so a compile again binds an iterator in them as its items too, not as none.
+        statement = finalized.statement
+        if statement is not None and statement.language == "CYPHER" and isinstance(finalized.parameters, Mapping):
+            # Read once, so a compile again binds an iterator in them as its items too, not as none. A Cypher
+            # statement's only: plain SQL's psycopg binds as given, so an iterable it adapts (a Multirange) stays one.
             finalized.parameters = drained(finalized.parameters)
         sql, cypher = cypher_compiled(finalized, "POSTGRES", self.graph, fail_stored=True)
         if cypher is None or not cypher.calls_stored_fail or await self._keeps_fail():

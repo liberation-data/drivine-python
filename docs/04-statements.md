@@ -89,6 +89,12 @@ people = await pm.query(spec.bind({"city": "Sydney"}))
   Oracle, whose recursive queries read nothing of the row they are in, a quantified path pattern's `WHERE` and
   properties read no variable from outside it, and hold a subquery only where no variable of its `MATCH` or before it
   is named, and that walks no variable-length relationship or quantified path pattern of its own; on Postgres they may.
+  A `rand()` or `randomUUID()` in a variable-length relationship's or a quantified path pattern's map or `WHERE` is
+  drawn once for each relationship of each row on Postgres and SQLite, so two paths of one row that step over the same
+  relationship share its draw, where Neo4j may draw it for each path: each path matches as often as in Neo4j, but two
+  such paths matching together can differ
+  ([drivine-cypher-spec#867](https://github.com/liberation-data/drivine-cypher-spec/issues/867)).
+  Oracle refuses such a statement.
   What isn't compiled yet (a path returned whole, `SKIP` of an expression…) is
   refused by name before anything is sent, and what isn't Cypher with where it went wrong.
 - A value whose kind the statement fixes (a literal, a list or a map written, or a variable a `WITH` binds to one) is

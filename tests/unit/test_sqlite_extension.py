@@ -38,10 +38,13 @@ def test_the_library_stays_loaded_once_a_connection_that_loaded_it_closes():
 
 
 def test_functions_of_another_host_version_are_refused(monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(sqlite_extension, "HOST_VERSION", sqlite_extension.HOST_VERSION + 1)
+    version = sqlite_extension.HOST_VERSION
+    monkeypatch.setattr(sqlite_extension, "HOST_VERSION", version + 1)
     connection = apsw.Connection(":memory:")
     try:
-        with pytest.raises(DrivineError, match="host version 7, and this Drivine's statements need 8"):
+        with pytest.raises(
+            DrivineError, match=f"host version {version}, and this Drivine's statements need {version + 1}"
+        ):
             sqlite_extension.load(connection)
     finally:
         connection.close()

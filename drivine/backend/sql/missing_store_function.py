@@ -9,9 +9,14 @@ import re
 
 from drivine.drivine_error import DrivineError
 
-STORE_LAYOUT_DOCS = "https://drivine.org/store-layout/18/"
-"""What a store made by an earlier version needs, and how to ensure a graph, for the store layout drivine:18
-(drivine-cypher-spec#633): the same link in all three libraries."""
+STORE_LAYOUT = "drivine:19"
+"""The store layout the module's statements mark a graph with, as the node table's comment names it."""
+
+STORE_LAYOUT_DOCS = f"https://drivine.org/store-layout/{STORE_LAYOUT.removeprefix('drivine:')}/"
+"""
+What a store made by an earlier version needs, and how to ensure a graph, for the store layout `STORE_LAYOUT`: the
+page of the current layout, the same link in all three libraries, as drivine4j's `NeedsEnsuring.PAGE` is.
+"""
 
 _POSTGRES_UNDEFINED_FUNCTION = "42883"
 _ORACLE_NO_FUNCTION = re.compile(r"ORA-(00904|06575)\b")

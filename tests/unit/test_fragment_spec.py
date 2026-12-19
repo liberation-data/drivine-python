@@ -232,7 +232,9 @@ def test_the_stored_functions_a_fragment_calls_are_kept_for_the_statement():
 
 def test_a_value_that_may_be_nan_says_so():
     fragments = Fragments("POSTGRES", "g", "people_")
-    fragments.value("n.a / 2.0")
+    # A division is worked out in doubles on Postgres since drivine-cypher-spec#793, so it may give NaN: an addition
+    # of an integer says it can't.
+    fragments.value("n.a + 1")
     assert not fragments.non_finite
     fragments.value("n.a / 0.0")
     assert fragments.non_finite

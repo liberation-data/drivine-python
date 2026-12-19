@@ -62,7 +62,6 @@ class PostgresConnectionProvider(ConnectionProvider):
         self.graph_name = self.graph.name
         self.options = own_options(options)
         self._pool: Any = None
-        self._startup: PostgresStartup | None = None
         self._tables = GraphTables(self.graph.ensuring)
         # The pool's answer to the store's probe of <graph>_list_text, asked once: see `_list_text_stored`.
         self._list_text: bool | None = None
@@ -175,7 +174,6 @@ class PostgresConnectionProvider(ConnectionProvider):
             from psycopg.rows import dict_row
 
             startup = PostgresStartup(self.name, self.graph.name, self.options)
-            self._startup = startup
 
             class StartupConnection(AsyncConnection[Any]):
                 """A connection opened with the startup options, or without them once refused (see PostgresStartup)."""

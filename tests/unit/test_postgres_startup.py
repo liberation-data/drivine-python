@@ -190,3 +190,14 @@ async def test_the_async_pools_connections_open_with_the_options_and_fall_back(
         await startup_connection.connect("", autocommit=True)
     assert opener.options == [f"{SESSION} -c work_mem=8MB"] * 3 + ["-c work_mem=8MB"] * 4
     assert len(refused_messages(caplog)) == 1
+
+
+def test_a_module_with_no_session_opens_each_connection_with_the_users_own_options_alone(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setattr("drivine.connection.postgres.postgres_startup.session_options", lambda graph: None)
+    startup = PostgresStartup("pg", "drivine", "-c statement_timeout=0")
+    assert startup.options == "-c statement_timeout=0"
+    assert startup.with_options({"autocommit": True}) is None
+    assert startup.without({"autocommit": True}) == {"autocommit": True, "options": "-c statement_timeout=0"}
+    assert PostgresStartup("pg", "drivine", None).without({"autocommit": True}) == {"autocommit": True}

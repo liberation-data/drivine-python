@@ -10,6 +10,7 @@ from drivine.backend.sql.sql_graph import DEFAULT_GRAPH
 from drivine.backend.sql.store_layout import stamping
 from drivine.backend.store_statements import store_statements
 from drivine.connection.database_type import DatabaseType
+from drivine.connection.postgres.postgres_startup import PostgresStartup, own_options
 from drivine.sync import concurrency
 from drivine.sync.connection.connection import Connection
 from drivine.sync.connection.connection_provider import ConnectionProvider
@@ -23,7 +24,8 @@ class PostgresConnectionProvider(ConnectionProvider):
     Connections to Postgres, from a pool of its own, through psycopg. Each connection commits a statement as it runs,
     outside a transaction. The graph's tables are made on the first connection when they aren't there (see
     GraphTables), so Cypher or SQL sent through a persistence manager alone finds them, as an object manager's
-    statements do.
+    statements do. Each connection opens with the module's session, JIT off, before the user's own startup options
+    (see PostgresStartup).
     """
 
     def __init__(
@@ -38,10 +40,13 @@ class PostgresConnectionProvider(ConnectionProvider):
         connection_timeout: int | None = None,
         idle_timeout: int | None = None,
         graph: str | None = None,
+        options: str | None = None,
     ) -> None:
         """
         `connection_timeout` and `idle_timeout` are in ms. `graph` is the graph this database's managers work on, the
-        tables Cypher is compiled to SQL over: `drivine` unless named.
+        tables Cypher is compiled to SQL over: `drivine` unless named. `options` are the startup options of the user's
+        own, `-c name=value …`, PGOPTIONS where none are given: each connection opens with the module's session first,
+        `-c jit_above_cost=-1`, so a setting of the user's own wins (see PostgresStartup).
         """
         self.name = name
         self.type = DatabaseType.POSTGRES
@@ -57,7 +62,9 @@ class PostgresConnectionProvider(ConnectionProvider):
         # Refuses a name that can't name the graph's tables now, rather than at the first statement.
         self.graph = PostgresGraph(graph or DEFAULT_GRAPH)
         self.graph_name = self.graph.name
+        self.options = own_options(options)
         self._pool: Any = None
+        self._startup: PostgresStartup | None = None
         self._tables = GraphTables(self.graph.ensuring)
         # The pool's answer to the store's probe of <graph>_list_text, asked once: see `_list_text_stored`.
         self._list_text: bool | None = None
@@ -163,8 +170,27 @@ class PostgresConnectionProvider(ConnectionProvider):
     def _pool_of(self) -> Any:
         if self._pool is None:
             import psycopg_pool
+            from psycopg import Connection
             from psycopg.conninfo import make_conninfo
             from psycopg.rows import dict_row
+
+            startup = PostgresStartup(self.name, self.graph.name, self.options)
+            self._startup = startup
+
+            class StartupConnection(Connection[Any]):
+                """A connection opened with the startup options, or without them once refused (see PostgresStartup)."""
+
+                @classmethod
+                def connect(cls, conninfo: str = "", **kwargs: Any) -> Any:  # pyright: ignore[reportIncompatibleMethodOverride]
+                    opening = super().connect
+                    options = startup.with_options(kwargs)
+                    if options is not None:
+                        try:
+                            return opening(conninfo, **options)
+                        except Exception as error:
+                            if not startup.refused_by(error):
+                                raise
+                    return opening(conninfo, **startup.without(kwargs))
 
             conninfo = make_conninfo(
                 host=self.host,
@@ -176,6 +202,7 @@ class PostgresConnectionProvider(ConnectionProvider):
             )
             self._pool = psycopg_pool.ConnectionPool(
                 conninfo,
+                connection_class=StartupConnection,
                 min_size=0,
                 max_size=self.pool_max,
                 max_idle=self.idle_timeout / 1000 if self.idle_timeout else 600.0,

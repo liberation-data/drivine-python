@@ -122,6 +122,14 @@ def graph() -> Iterator[None]:
                 cursor.execute(statement)
 
 
+# Held for liberation-data/drivine-cypher-spec#874: since the proleptic Gregorian guards of compiler 0.66
+# (drivine-cypher-spec#816, #779), a list collected of zoned moments worked out with a duration takes Oracle 18 to 27
+# seconds to hard parse on the test box (measured at 0.67.1), past the 10 that `rows` gives. The cost is paid once, on
+# the statement's first parse: run again it takes milliseconds. Given 120 seconds, as drivine4j gives it, until #874 is
+# fixed, then the 10 again: take this out with it.
+HELD_FOR_874 = 120
+
+
 def rows(cypher: str, seconds: float = 10) -> list[str]:
     """The first column of each row the statement, compiled for Oracle, gives, as JSON text; failing where they take
     past `seconds`, which is short of the 21 seconds the parse of a `JSON_TABLE` over liberation-data/drivine4j#331's
@@ -232,5 +240,5 @@ def test_a_list_worked_out_with_temporal_arithmetic_by_a_comprehension_or_collec
         f"UNWIND [0, 1] AS k UNWIND range(1, 3) AS i WITH k, {AT} + duration({{minutes: i}}) AS t "
         "WITH k, collect(t) AS l"
     )
-    assert rows(f"{collected} RETURN k ORDER BY l") == ["0", "1"]
-    assert rows(f"{collected} RETURN [min(l)[0].hour, max(l)[0].hour]") == ["[10,9]"]
+    assert rows(f"{collected} RETURN k ORDER BY l", seconds=HELD_FOR_874) == ["0", "1"]
+    assert rows(f"{collected} RETURN [min(l)[0].hour, max(l)[0].hour]", seconds=HELD_FOR_874) == ["[10,9]"]

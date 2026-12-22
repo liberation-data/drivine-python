@@ -11,7 +11,7 @@ from drivine.mapper.transform_post_processor import TransformPostProcessor
 from drivine.query.statement import QueryLanguage, Statement
 
 if TYPE_CHECKING:
-    from drivine.backend.graph_statement import StoredFunctionCalls
+    from drivine.backend.graph_statement import FullTextCatchUp, StoredFunctionCalls
 
 T = TypeVar("T")
 
@@ -45,6 +45,11 @@ class QuerySpecification(Generic[T]):
         The stored functions of an Oracle graph the statement calls, where the object manager wrote it and the shared
         module's fragments in it call any: the connection makes sure its session may call them first (see
         OracleConnection).
+        """
+        self.full_text_catch_up: FullTextCatchUp | None = None
+        """
+        Where the object manager wrote a SQLite full-text search that reads its index's FTS5 table, what brings the
+        table up to date before it runs: the connection's `query` runs it (see SqliteSession.searched).
         """
         if statement is not None:
             self.with_statement(statement)

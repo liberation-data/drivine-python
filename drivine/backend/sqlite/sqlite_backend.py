@@ -8,7 +8,7 @@ from drivine.backend.cascade_depth_check import CascadeDepthCheck
 from drivine.backend.fragment_group import FragmentGroup
 from drivine.backend.graph_statement import GraphStatement
 from drivine.backend.matched_node import MatchedNode
-from drivine.backend.matching_search import MatchingSearch
+from drivine.backend.matching_search import FullTextIndexLookup, MatchingSearch
 from drivine.backend.nearest_search import NearestSearch
 from drivine.backend.page import Page
 from drivine.backend.postgres.postgres_save_builder import PostgresSaveBuilder
@@ -37,6 +37,7 @@ from drivine.backend.sqlite.sqlite_groups import SqliteGroups
 from drivine.backend.sqlite.sqlite_search import SqliteSearch
 from drivine.backend.sqlite.sqlite_views import SqliteViews
 from drivine.backend.store_statements import StampAndMarker
+from drivine.cypher.shared_compiler import SearchIndex, full_text_index_lookup
 from drivine.drivine_error import DrivineError
 from drivine.dsl.query import Query
 from drivine.dsl.rendered_query import RenderedQuery
@@ -248,6 +249,21 @@ class SqliteBackend:
 
     def nearest(self, target: TargetModel, search: NearestSearch) -> GraphStatement:
         return PostgresStatement.of(SqliteSearch(self.graph).nearest(target, search))
+
+    def full_text_index(self, label: str, properties: Sequence[str]) -> FullTextIndexLookup | None:
+        """
+        The FTS5 table the full-text index was made as, by the shared module's lookup of the catalog: one row where it,
+        its vocabulary and its queue are there, and none where it was made by an earlier version as a record alone, or
+        dropped by hand, when the search reads every node of the label (liberation-data/drivine-cypher-spec#834). None
+        where the module looks up no SQLite index, as a module before that change didn't.
+        """
+        lookup = full_text_index_lookup("SQLITE", self.graph.name, label, properties)
+        if lookup is None:
+            return None
+        return FullTextIndexLookup(
+            PostgresStatement(lookup.statement, lookup.parameters),
+            lambda rows: SearchIndex(fts5=rows[0]) if rows else SearchIndex(),
+        )
 
     def matching(self, target: TargetModel, search: MatchingSearch) -> GraphStatement:
         return PostgresStatement.of(SqliteSearch(self.graph).matching(target, search))

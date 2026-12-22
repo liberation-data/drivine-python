@@ -40,11 +40,16 @@ MINIMUM_VERSION = (3, 53, 2)
 The oldest SQLite Drivine keeps a graph in: the first to write a float as text to 17 significant digits by default,
 not 15 (apsw's 3.53.0 and 3.53.1 still write 15), as compiled Cypher needs to give the floats a graph engine gives,
 each value being JSON text there. An older one also refuses a subquery in `json_each` that groups by a column of the
-row it is in, which a `CALL { … }` that aggregates may compile to (#376). apsw's wheels bundle a later one.
+row it is in, which a `CALL { … }` that aggregates may compile to (#376). apsw's wheels bundle a later one. It is past
+the floor of a full-text index's FTS5 table too, whose rows are deleted by `rowid` (`contentless_delete`, SQLite 3.43,
+liberation-data/drivine-cypher-spec#834).
 """
 
 DEFAULT_BUSY_TIMEOUT = 30_000
 """How long a connection waits for a locked file, in ms: long enough for any one save to finish."""
+
+CATCH_UP_SAVEPOINT = "drivine_fts_catch_up"
+"""The savepoint a full-text index's catch-up runs under within a transaction (see SqliteSession.searched)."""
 
 LOCK_WARNING_SECONDS = 5.0
 """How long a transaction may hold the file's write lock before its end is logged as a warning."""
@@ -172,6 +177,59 @@ class SqliteSession:
             self.rollback()
             raise
         return done
+
+    def searched(
+        self,
+        statement: str,
+        parameters: Mapping[str, Any] | Sequence[Any],
+        behind: str,
+        catch_up: Sequence[str],
+        without: Callable[[], tuple[str, Any]],
+    ) -> list[dict[str, Any]]:
+        """
+        The rows of a full-text search that reads its index's FTS5 table, the table caught up first, as the shared
+        module's plan asks (liberation-data/drivine-cypher-spec#834): `behind`, a read, says whether the node table's
+        triggers have queued a node the table doesn't hold yet, and only then is `catch_up` run, then the search, in one
+        transaction, so the search reads what the catch-up wrote. A statement that writes takes the file's write lock
+        even where it writes nothing, so a catch-up run before every search would make each search wait on every writer.
+
+        Where the catch-up can't write, on a file this connection may only read, or one another connection keeps locked
+        past the busy timeout, it is undone, and `without()`'s statement and values are run in its place: the search
+        planned with no FTS5 table, which reads no part of the index, slower and never stale. Within a transaction the
+        catch-up runs under a savepoint, so one turned away leaves the transaction as it was.
+        """
+        if not self._first_value(behind):
+            return self.query(statement, parameters)
+        try:
+            if self.in_transaction:
+                self._caught_up_within(catch_up)
+                return self.query(statement, parameters)
+            return self.writing(lambda: self._caught_up(catch_up, statement, parameters))
+        except apsw.Error as error:
+            if not (isinstance(error, apsw.ReadOnlyError) or locked(error)):
+                raise
+        logger.debug("A full-text index's catch-up couldn't write; the search reads no FTS5 table.")
+        replanned, values = without()
+        return self.query(replanned, values)
+
+    def _caught_up(
+        self, catch_up: Sequence[str], statement: str, parameters: Mapping[str, Any] | Sequence[Any]
+    ) -> list[dict[str, Any]]:
+        for it in catch_up:
+            self.execute(it, {}).close()
+        return self.query(statement, parameters)
+
+    def _caught_up_within(self, catch_up: Sequence[str]) -> None:
+        """`catch_up` run under a savepoint of the open transaction: undone, and raised, where a statement fails."""
+        self.connection.execute(f"SAVEPOINT {CATCH_UP_SAVEPOINT}").close()
+        try:
+            for it in catch_up:
+                self.execute(it, {}).close()
+        except BaseException:
+            self.connection.execute(f"ROLLBACK TO {CATCH_UP_SAVEPOINT}").close()
+            self.connection.execute(f"RELEASE {CATCH_UP_SAVEPOINT}").close()
+            raise
+        self.connection.execute(f"RELEASE {CATCH_UP_SAVEPOINT}").close()
 
     def execute(self, statement: str, parameters: Mapping[str, Any] | Sequence[Any]) -> Rows:
         """

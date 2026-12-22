@@ -452,7 +452,9 @@ class StatelessGraphObjectManager:
         lookup = getattr(self.backend, "full_text_index", None)
         if lookup is None:
             return None
-        found: FullTextIndexLookup = lookup(label, properties)
+        found: FullTextIndexLookup | None = lookup(label, properties)
+        if found is None:
+            return None
         return found.found(await self.persistence_manager.query(found.statement.spec()))
 
     def _mapped(self, target_: TargetModel, row: Any) -> Any:

@@ -146,14 +146,26 @@ def test_the_full_text_index_is_looked_up_in_the_catalog_as_the_module_does_on_t
     assert oracle.found([]) == SearchIndex()
     assert oracle.found(["drivine_t_Shelftitle_1a2b3c"]) == SearchIndex(oracle_text="drivine_t_Shelftitle_1a2b3c")
 
-    assert getattr(SqliteBackend(GRAPHS["SQLITE"]), "full_text_index", None) is None
-    assert full_text_index_lookup("SQLITE", GRAPHS["SQLITE"].name, "Shelf", ["title"]) is None
+    # SQLite's is its FTS5 table (liberation-data/drivine-cypher-spec#834), where the module looks one up: one before
+    # that change looks up none, and the search reads every node of the label.
+    sqlite = SqliteBackend(GRAPHS["SQLITE"]).full_text_index("Shelf", ["title"])
+    lookup = full_text_index_lookup("SQLITE", GRAPHS["SQLITE"].name, "Shelf", ["title"])
+    if lookup is None:
+        assert sqlite is None
+    else:
+        assert sqlite is not None
+        assert sqlite.statement.text == lookup.statement
+        assert f" FROM {GRAPHS['SQLITE'].catalog} " in sqlite.statement.text
+        assert sqlite.statement.bindings == lookup.parameters
+        assert sqlite.found([]) == SearchIndex()
+        assert sqlite.found(["drivine_ft_Shelftitle_1a2b3c"]) == SearchIndex(fts5="drivine_ft_Shelftitle_1a2b3c")
 
 
 def test_an_index_found_is_written_as_the_request_has_it_and_nothing_that_was_not_found():
     assert SearchIndex().written() == {}
     assert SearchIndex(trigram=False).written() == {"trigram": False}
     assert SearchIndex(oracle_text="t", name="n").written() == {"oracleText": "t", "name": "n"}
+    assert SearchIndex(fts5="drivine_ft_Doc_body").written() == {"fts5": "drivine_ft_Doc_body"}
 
 
 def counting(query: str) -> str:

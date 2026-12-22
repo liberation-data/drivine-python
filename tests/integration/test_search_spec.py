@@ -229,7 +229,11 @@ async def test_a_case_searches_only_the_indexes_it_makes_not_one_another_test_le
     assert left <= await runner.held_full_texts(labels), f"{runner.store.name} doesn't hold the indexes left"
     await runner.ready(SPEC.indexes, graph="RETURN 1")
     held = await runner.held_full_texts(labels)
-    assert held == {(it.label, it.properties) for it in SPEC.indexes}, f"{runner.store.name} holds {held}"
+    # Memgraph makes an index over several properties over the whole label (its text index over several indexes only
+    # the first), which lists no properties.
+    whole_label = runner.store.name == "memgraph"
+    made = {(it.label, () if whole_label and len(it.properties) > 1 else it.properties) for it in SPEC.indexes}
+    assert held == made, f"{runner.store.name} holds {held}"
 
 
 async def test_the_store_ranks_the_corpus_as_closely_to_neo4j_as_its_bar_says(runner: Runner) -> None:

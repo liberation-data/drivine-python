@@ -3,7 +3,7 @@ from __future__ import annotations
 import dataclasses
 import logging
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from typing import Any, TypeVar
 
 from drivine import concurrency
@@ -13,8 +13,10 @@ from drivine.connection.connection import Connection
 from drivine.connection.postgres.postgres_result_mapper import PostgresResultMapper
 from drivine.connection.sqlite.sqlite_cursor import SqliteCursor
 from drivine.connection.sqlite.sqlite_session import SqliteSession
+from drivine.connection.vector_index_catalog import vector_indexes
 from drivine.cursor.cursor_specification import CursorSpecification
 from drivine.cypher.cypher_specification import RESULT, cypher_compiled
+from drivine.cypher.shared_compiler import VectorIndexEntry
 from drivine.drivine_error import DrivineError
 from drivine.logger import log_statement
 from drivine.query.query_specification import QuerySpecification
@@ -55,7 +57,8 @@ class SqliteConnection(Connection):
 
     async def query(self, spec: QuerySpecification[T]) -> list[T]:
         finalized = spec.finalized_copy("SQL")
-        statement, parameters, compiled = _compiled(finalized, self.graph)
+        indexes = await vector_indexes(self, "SQLITE", self.graph, finalized)
+        statement, parameters, compiled = _compiled(finalized, self.graph, indexes)
         start = time.perf_counter()
         run = self.session.query_writing if compiled and _writes(statement) else self.session.query
         rows = await concurrency.blocking(run, statement, parameters, on=self.session.thread)
@@ -67,7 +70,8 @@ class SqliteConnection(Connection):
 
     async def open_cursor(self, spec: CursorSpecification[T]) -> SqliteCursor[T]:
         finalized = spec.finalized_copy("SQL")
-        statement, parameters, compiled = _compiled(finalized, self.graph)
+        indexes = await vector_indexes(self, "SQLITE", self.graph, finalized)
+        statement, parameters, compiled = _compiled(finalized, self.graph, indexes)
         execute = self.session.execute_writing if compiled and _writes(statement) else self.session.execute
         cursor = await concurrency.blocking(execute, statement, parameters, on=self.session.thread)
         opened = SqliteCursor(finalized, self.session, statement, cursor, self.result_mapper, compiled)
@@ -100,13 +104,16 @@ class SqliteConnection(Connection):
             await self._release(self.session)
 
 
-def _compiled(spec: QuerySpecification[Any], graph: str) -> tuple[str, Any, bool]:
+def _compiled(
+    spec: QuerySpecification[Any], graph: str, vector_indexes: Sequence[VectorIndexEntry] = ()
+) -> tuple[str, Any, bool]:
     """
     The statement as SQLite reads it, with its values, and whether it is compiled Cypher: a Cypher statement is
-    compiled to SQL over the graph's tables, opening with `/* drivine:json */`, so its values are read as JSON. A skip
-    and a limit are written as SQLite reads them, the limit first, and none (-1) where only a skip is given.
+    compiled to SQL over the graph's tables, opening with `/* drivine:json */`, so its values are read as JSON, knowing
+    the graph's `vector_indexes` (see vector_index_catalog). A skip and a limit are written as SQLite reads them, the
+    limit first, and none (-1) where only a skip is given.
     """
-    sql, cypher = cypher_compiled(spec, "SQLITE", graph)
+    sql, cypher = cypher_compiled(spec, "SQLITE", graph, vector_indexes=vector_indexes)
     if cypher is not None:
         assert sql.statement is not None
         sql.statement = dataclasses.replace(sql.statement, text=f"{JSON_ROWS}\n{sql.statement.text}")

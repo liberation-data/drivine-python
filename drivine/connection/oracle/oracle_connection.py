@@ -25,6 +25,7 @@ from drivine.connection.connection import Connection
 from drivine.connection.oracle.oracle_cursor import OracleCursor
 from drivine.connection.oracle.oracle_result_mapper import OracleResultMapper
 from drivine.connection.oracle.oracle_spec_compiler import OracleSpecCompiler
+from drivine.connection.vector_index_catalog import vector_indexes
 from drivine.cursor.cursor_specification import CursorSpecification
 from drivine.cypher.cypher_specification import cypher_compiled
 from drivine.cypher.shared_compiler import drained
@@ -150,7 +151,8 @@ class OracleConnection(Connection):
         SQL runs, and Cypher is refused with why. The object manager's own statement that calls one is refused where the
         session may not call it (see `_callable`). A refusal as a row reaches it calls the graph's `<graph>_fail`, so
         Oracle fails with ORA-20419 and the compiler's message rather than ORA-01722 (drivine-cypher-spec#400), where
-        the session may call it.
+        the session may call it. A statement that may search a vector index is compiled knowing the graph's (see
+        vector_index_catalog).
         """
         if self.cypher_refusal and finalized.statement is not None and finalized.statement.language == "CYPHER":
             raise DrivineError(self.cypher_refusal, finalized)
@@ -159,7 +161,10 @@ class OracleConnection(Connection):
             finalized.parameters = drained(finalized.parameters)
         cypher = finalized.statement is not None and finalized.statement.language == "CYPHER"
         indexed = await self._indexed() if cypher else oracle_indexed_properties.NONE
-        sql, compiled = cypher_compiled(finalized, "ORACLE", self.graph, indexed_properties=indexed, fail_stored=True)
+        vectors = await vector_indexes(self, "ORACLE", self.graph, finalized)
+        sql, compiled = cypher_compiled(
+            finalized, "ORACLE", self.graph, indexed_properties=indexed, fail_stored=True, vector_indexes=vectors
+        )
         if compiled is None:
             if finalized.stored_functions is not None:
                 await self._callable(finalized.stored_functions, finalized)
@@ -182,6 +187,7 @@ class OracleConnection(Connection):
                 indexed_properties=indexed,
                 temporal_arithmetic_stored=arithmetic,
                 fail_stored=fail_stored,
+                vector_indexes=vectors,
             )
 
         recompiled, recompiler = again(fail)

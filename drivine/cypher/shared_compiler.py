@@ -115,6 +115,32 @@ def unsupported_platform() -> str:
     )
 
 
+@dataclass(frozen=True)
+class VectorIndexEntry:
+    """
+    A vector index of the graph as the module's request gives it (`graph.vectorIndexes`), which
+    `db.index.vector.queryNodes` finds by `name`: a SQL store keeps no index a statement can name, so the library says
+    which there are, as the graph's catalog records them (see vector_index_records). The name is left out where it is
+    `<label>_<property>_vector`, which the module then finds it by.
+    """
+
+    label: str
+    property: str
+    dimensions: int
+    similarity: Literal["COSINE", "EUCLIDEAN"]
+    name: str | None = None
+
+    def written(self) -> dict[str, Any]:
+        """The index as the request has it, `{name, label, property, dimensions, similarity}`."""
+        return {
+            **({"name": self.name} if self.name is not None else {}),
+            "label": self.label,
+            "property": self.property,
+            "dimensions": self.dimensions,
+            "similarity": self.similarity,
+        }
+
+
 def compile_cypher(
     cypher: str,
     parameters: Mapping[str, Any],
@@ -126,6 +152,7 @@ def compile_cypher(
     temporal_arithmetic_stored: bool = True,
     fail_stored: bool = False,
     list_text_stored: bool = False,
+    vector_indexes: Sequence[VectorIndexEntry] = (),
 ) -> CompiledCypher:
     """
     The statement compiled to the store's SQL over the graph's tables, with the values its parameters are bound to. On
@@ -137,7 +164,9 @@ def compile_cypher(
     and the statement fails by reading the message as a number. A statement the compiler refuses is a DrivineError
     with the compiler's message, as the spec's refusals pin it. On Postgres `list_text_stored` says whether `toString()`
     of a list of open kind calls the graph's `<graph>_list_text` (drivine-cypher-spec#566); left out, the statement
-    writes the list's text out where it is read, which gives the same text.
+    writes the list's text out where it is read, which gives the same text. `vector_indexes` are the graph's vector
+    indexes, which `db.index.vector.queryNodes` finds by name: one not among them is refused as Neo4j refuses an index
+    that doesn't exist.
     """
     request = json.dumps(
         {
@@ -151,6 +180,7 @@ def compile_cypher(
                 temporal_arithmetic_stored=temporal_arithmetic_stored,
                 fail_stored=fail_stored,
                 list_text_stored=list_text_stored,
+                vector_indexes=vector_indexes,
             ),
             "cypher": cypher,
             "parameters": written(parameters),
@@ -538,23 +568,40 @@ def _graph(
     temporal_arithmetic_stored: bool = True,
     fail_stored: bool = False,
     list_text_stored: bool = False,
+    vector_indexes: Sequence[VectorIndexEntry] = (),
 ) -> dict[str, Any]:
     """
     The graph as the request has it: Oracle's options only on Oracle, where they mean something, and `failStored` on
     Postgres and Oracle, where it is asked for. `indexed_properties`,
     each a label and a property its index is made over, is written where there are any: Oracle's indexes are a label's,
     so the module writes an equality with a value through that index only where it is told it is there (its README,
-    "Fragments"); Postgres's and SQLite's answer it without being told.
+    "Fragments"); Postgres's and SQLite's answer it without being told. `vector_indexes` are written on every store
+    where there are any, which is only for a statement that may search one (see vector_index_records), so every other
+    request is byte for byte as it was.
     """
+    written_graph = _store_graph(
+        store, graph, nulls_equal_stored, era_stored, indexed_properties, temporal_arithmetic_stored, fail_stored
+    )
+    if store == "POSTGRES" and list_text_stored:
+        written_graph["listTextStored"] = True
+    if vector_indexes:
+        written_graph["vectorIndexes"] = [it.written() for it in vector_indexes]
+    return written_graph
+
+
+def _store_graph(
+    store: SharedStore,
+    graph: str,
+    nulls_equal_stored: bool,
+    era_stored: bool,
+    indexed_properties: Sequence[tuple[str, str]],
+    temporal_arithmetic_stored: bool,
+    fail_stored: bool,
+) -> dict[str, Any]:
+    """The graph as the request has it, but for the options every store may be given (see `_graph`)."""
     if store != "ORACLE":
-        # Only where it is asked for, so a request without either is as it was.
-        if store != "POSTGRES":
-            return {"name": graph}
-        return {
-            "name": graph,
-            **({"failStored": True} if fail_stored else {}),
-            **({"listTextStored": True} if list_text_stored else {}),
-        }
+        # Only where it is asked for, so a request without it is as it was.
+        return {"name": graph, **({"failStored": True} if fail_stored and store == "POSTGRES" else {})}
     # Each value a statement returns as its text in Oracle's extended JSON: a read's rows a CLOB each
     # (oracleReadsAsText), a write's all in one row (oracleRowsAsText), as Drivine for TypeScript asks. Oracle keeps a
     # document updated in place as OSON version 2, which python-oracledb's thin mode can't read (DPY-3021,

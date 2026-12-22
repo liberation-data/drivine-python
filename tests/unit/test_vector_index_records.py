@@ -1,0 +1,314 @@
+"""
+The graph's vector indexes a Cypher statement on a SQL store is compiled knowing, so `db.index.vector.queryNodes` finds
+an index by name (liberation-data/drivine-cypher-spec#160): read from the catalog's records as they are, only for a
+statement that may call the procedure, and given to the shared module as its request's `graph.vectorIndexes`, which
+every other request leaves out. No database is needed: the catalog's rows are given as a connection gives them.
+"""
+
+import json
+from decimal import Decimal
+from typing import Any
+
+import pytest
+
+from drivine import DrivineError, QuerySpecification, cypher_statement
+from drivine.backend.sql import vector_index_records as records
+from drivine.connection import vector_index_catalog
+from drivine.connection.oracle.oracle_connection import OracleConnection
+from drivine.connection.postgres.postgres_connection import PostgresConnection
+from drivine.connection.sqlite import sqlite_connection
+from drivine.cypher import shared_compiler
+from drivine.cypher.shared_compiler import VectorIndexEntry, compile_cypher
+from drivine.sync.connection import vector_index_catalog as sync_vector_index_catalog
+from drivine.sync.connection.oracle.oracle_connection import OracleConnection as SyncOracleConnection
+from drivine.sync.connection.postgres.postgres_connection import PostgresConnection as SyncPostgresConnection
+
+SEARCH = "CALL db.index.vector.queryNodes('chunk_cos', 2, [1.0, 0.0, 0.0]) YIELD node, score RETURN node.id, score"
+
+CHUNK_COS = VectorIndexEntry("Chunk", "embedding", 3, "COSINE", "chunk_cos")
+
+
+def item(
+    name: str | None = "Chunk_embedding_vector",
+    properties: list[str] | None = None,
+    dimensions: Any = 3,
+    similarity: Any = "COSINE",
+    aliases: list[str] | None = None,
+) -> dict[str, Any]:
+    """A vector index's record, as `records` gives it."""
+    details: dict[str, Any] = {"dimensions": dimensions, "similarity": similarity}
+    if aliases is not None:
+        details["aliases"] = aliases
+    return {
+        "label": "Chunk",
+        "properties": properties if properties is not None else ["embedding"],
+        "name": name,
+        "details": details,
+    }
+
+
+class Requests:
+    """The shared module's entry, recording each request it is given."""
+
+    def __init__(self) -> None:
+        self.sent: list[dict[str, Any]] = []
+        self.compile = shared_compiler._compiler(lambda: "drivine-cypher-compiler is not installed.")
+
+    def __call__(self, request: str) -> str:
+        self.sent.append(json.loads(request))
+        return self.compile(request)
+
+
+@pytest.fixture
+def requests(monkeypatch: pytest.MonkeyPatch) -> Requests:
+    recording = Requests()
+    monkeypatch.setattr(shared_compiler, "_compile", recording)
+    return recording
+
+
+@pytest.mark.parametrize("store", ["POSTGRES", "ORACLE", "SQLITE"])
+def test_a_request_carries_the_vector_indexes_as_the_module_reads_them_only_where_given(
+    store: Any, requests: Requests
+) -> None:
+    compile_cypher(SEARCH, {}, store, "g", vector_indexes=[CHUNK_COS, VectorIndexEntry("Doc", "e", 2, "EUCLIDEAN")])
+    compile_cypher("RETURN 1", {}, store, "g")
+    given, plain = (it["graph"] for it in requests.sent)
+    assert given["vectorIndexes"] == [
+        {"name": "chunk_cos", "label": "Chunk", "property": "embedding", "dimensions": 3, "similarity": "COSINE"},
+        {"label": "Doc", "property": "e", "dimensions": 2, "similarity": "EUCLIDEAN"},
+    ]
+    assert "vectorIndexes" not in plain
+    # Every other key as a request without them has it, in the same order, so the goldens and the bench hold.
+    assert list(given)[:-1] == list(plain)
+    assert {key: it for key, it in given.items() if key != "vectorIndexes"} == plain
+
+
+@pytest.mark.parametrize("store", ["POSTGRES", "ORACLE", "SQLITE"])
+def test_a_search_compiles_on_an_index_given_and_is_refused_on_one_not_given(store: Any) -> None:
+    compiled = compile_cypher(SEARCH, {}, store, "g", vector_indexes=[CHUNK_COS])
+    assert "g_node" in compiled.sql.lower()
+    with pytest.raises(DrivineError, match="The index 'chunk_cos' does not exist"):
+        compile_cypher(SEARCH, {}, store, "g")
+    with pytest.raises(DrivineError, match="does not exist"):
+        compile_cypher(SEARCH, {}, store, "g", vector_indexes=[VectorIndexEntry("Chunk", "embedding", 3, "COSINE")])
+
+
+def test_a_record_is_its_index_by_its_name_and_by_each_alias() -> None:
+    found = records.entries(
+        [
+            {"item": item(aliases=["chunk_cos", "Chunk_embedding_vector", "chunks"])},
+            {"item": item(name=None, properties=["other"], dimensions="2", similarity="euclidean")},
+        ]
+    )
+    assert found == (
+        VectorIndexEntry("Chunk", "embedding", 3, "COSINE", "Chunk_embedding_vector"),
+        VectorIndexEntry("Chunk", "embedding", 3, "COSINE", "chunk_cos"),
+        VectorIndexEntry("Chunk", "embedding", 3, "COSINE", "chunks"),
+        VectorIndexEntry("Chunk", "other", 2, "EUCLIDEAN"),
+    )
+
+
+@pytest.mark.parametrize("dimensions", [3, 3.0, "3", Decimal(3)])
+def test_reads_a_records_dimensions_as_a_whole_number_however_the_store_gives_it(dimensions: Any) -> None:
+    (found,) = records.entries([item(dimensions=dimensions)])
+    assert found.dimensions == 3
+    assert type(found.dimensions) is int
+
+
+def test_reads_a_record_given_as_json_text_as_sqlite_and_oracle_may_give_one() -> None:
+    record = item()
+    record["details"] = json.dumps(record["details"])
+    assert records.entries([{"item": json.dumps(record)}]) == (
+        VectorIndexEntry("Chunk", "embedding", 3, "COSINE", "Chunk_embedding_vector"),
+    )
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        item(properties=["a", "b"]),
+        item(properties=[]),
+        item(dimensions=None),
+        item(dimensions=0),
+        item(dimensions=2.5),
+        item(dimensions=True),
+        item(similarity=None),
+        item(similarity="DOT"),
+        "not json",
+        None,
+    ],
+)
+def test_leaves_out_a_record_the_module_cant_take(record: Any) -> None:
+    assert records.entries([record, item()]) == (
+        VectorIndexEntry("Chunk", "embedding", 3, "COSINE", "Chunk_embedding_vector"),
+    )
+
+
+@pytest.mark.parametrize(
+    "cypher",
+    [
+        SEARCH,
+        "call DB.INDEX.VECTOR.QUERYNODES('i', 1, [1.0]) YIELD node RETURN node",
+        "CALL db.index.vector.`queryNodes`('i', 1, [1.0]) YIELD node RETURN node",
+        "CALL db.index.vector .queryNodes('i', 1, [1.0]) YIELD node RETURN node",
+    ],
+)
+def test_a_statement_that_may_call_the_procedure_searches_vectors(cypher: str) -> None:
+    assert records.searches_vectors(cypher)
+
+
+def test_a_statement_that_names_no_procedure_searches_none() -> None:
+    assert not records.searches_vectors("MATCH (n:Chunk) RETURN n.embedding")
+
+
+@pytest.mark.parametrize("store", ["POSTGRES", "ORACLE", "SQLITE"])
+def test_reads_every_record_of_a_vector_index_whether_or_not_its_object_is_there(store: Any) -> None:
+    statement = records.records(store, "g")
+    assert "g_schema" in statement
+    assert "VECTOR_INDEX" in statement
+    if store == "ORACLE":
+        # A record of the kind this library wrote before drivine4j's is read too (see recorded_as).
+        assert "'VECTOR_INDEX', 'VECTOR'" in statement
+    # The listing's test that the record's object is there: an HNSW index dropped by hand leaves its record searchable.
+    assert "to_regclass" not in statement
+    assert "user_indexes" not in statement
+    assert "sqlite_master" not in statement
+
+
+class Catalog:
+    """A connection whose catalog has the table, or not, and gives `rows`: each statement it runs is recorded."""
+
+    def __init__(self, made: bool, rows: list[Any]) -> None:
+        self.made = made
+        self.rows = rows
+        self.ran: list[str] = []
+
+    def answer(self, spec: QuerySpecification[Any]) -> list[Any]:
+        assert spec.statement is not None
+        self.ran.append(spec.statement.text)
+        if '"made"' in spec.statement.text:
+            return [{"made": 1 if self.made else 0}]
+        return self.rows
+
+
+class AsyncCatalog(Catalog):
+    async def query(self, spec: QuerySpecification[Any]) -> list[Any]:
+        return self.answer(spec)
+
+
+class SyncCatalog(Catalog):
+    def query(self, spec: QuerySpecification[Any]) -> list[Any]:
+        return self.answer(spec)
+
+
+async def read(sync: bool, catalog: Catalog, cypher: str) -> tuple[VectorIndexEntry, ...]:
+    spec = QuerySpecification[Any](cypher_statement(cypher)).finalized_copy("SQL")
+    if sync:
+        return sync_vector_index_catalog.vector_indexes(catalog, "SQLITE", "g", spec)  # pyright: ignore[reportArgumentType]
+    return await vector_index_catalog.vector_indexes(catalog, "SQLITE", "g", spec)  # pyright: ignore[reportArgumentType]
+
+
+@pytest.mark.parametrize("sync", [False, True])
+async def test_a_statement_without_the_procedure_reads_no_catalog(sync: bool) -> None:
+    catalog = (SyncCatalog if sync else AsyncCatalog)(True, [item()])
+    assert await read(sync, catalog, "MATCH (n:Chunk) RETURN n") == ()
+    plain = QuerySpecification[Any]("SELECT 'querynodes'").finalized_copy("SQL")
+    if sync:
+        assert sync_vector_index_catalog.vector_indexes(catalog, "SQLITE", "g", plain) == ()  # pyright: ignore[reportArgumentType]
+    else:
+        assert await vector_index_catalog.vector_indexes(catalog, "SQLITE", "g", plain) == ()  # pyright: ignore[reportArgumentType]
+    assert catalog.ran == []
+
+
+@pytest.mark.parametrize("sync", [False, True])
+async def test_a_search_reads_the_catalogs_records_where_its_table_is_there(sync: bool) -> None:
+    catalog = (SyncCatalog if sync else AsyncCatalog)(True, [{"item": item(aliases=["chunk_cos"])}])
+    assert await read(sync, catalog, SEARCH) == (
+        VectorIndexEntry("Chunk", "embedding", 3, "COSINE", "Chunk_embedding_vector"),
+        CHUNK_COS,
+    )
+    assert catalog.ran == [records.catalog_made("SQLITE", "g"), records.records("SQLITE", "g")]
+
+
+@pytest.mark.parametrize("sync", [False, True])
+async def test_a_search_on_a_graph_without_a_catalog_reads_no_records_and_finds_no_index(sync: bool) -> None:
+    catalog = (SyncCatalog if sync else AsyncCatalog)(False, [item()])
+    assert await read(sync, catalog, SEARCH) == ()
+    assert catalog.ran == [records.catalog_made("SQLITE", "g")]
+
+
+def catalog_rows(spec: QuerySpecification[Any]) -> list[Any]:
+    """The catalog of a graph with the index `chunk_cos`, as Postgres and SQLite give its rows."""
+    assert spec.statement is not None
+    if '"made"' in spec.statement.text:
+        return [{"made": 1}]
+    return [{"item": item(aliases=["chunk_cos"])}]
+
+
+@pytest.mark.parametrize("sync", [False, True])
+async def test_postgres_compiles_a_search_knowing_the_graphs_vector_indexes(
+    sync: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    spec = QuerySpecification[Any](cypher_statement(SEARCH)).finalized_copy("SQL")
+    if sync:
+        connection: Any = SyncPostgresConnection(None, None, "s", "g")
+        monkeypatch.setattr(connection, "query", catalog_rows)
+        monkeypatch.setattr(connection, "_keeps_fail", lambda: True)
+        sql, compiled = connection._compiled(spec)
+    else:
+        connection = PostgresConnection(None, None, "s", "g")
+
+        async def query(it: QuerySpecification[Any]) -> list[Any]:
+            return catalog_rows(it)
+
+        async def keeps_fail() -> bool:
+            return True
+
+        monkeypatch.setattr(connection, "query", query)
+        monkeypatch.setattr(connection, "_keeps_fail", keeps_fail)
+        sql, compiled = await connection._compiled(spec)
+    assert compiled is not None
+    assert "g_node" in sql.statement.text
+
+
+@pytest.mark.parametrize("sync", [False, True])
+async def test_oracle_compiles_a_search_knowing_the_graphs_vector_indexes(
+    sync: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    spec = QuerySpecification[Any](cypher_statement(SEARCH)).finalized_copy("SQL")
+    if sync:
+        connection: Any = SyncOracleConnection(None, None, "s", "g", "db|me")
+        monkeypatch.setattr(connection, "query", catalog_rows)
+        monkeypatch.setattr(connection, "_indexed", lambda: frozenset())
+        monkeypatch.setattr(connection, "_calls", lambda function: True)
+        monkeypatch.setattr(connection, "_calls_nulls_equal", lambda: True)
+        monkeypatch.setattr(connection, "_calls_era", lambda: True)
+        sql = connection._compiled(spec)
+    else:
+        connection = OracleConnection(None, None, "s", "g", "db|me")
+
+        async def query(it: QuerySpecification[Any]) -> list[Any]:
+            return catalog_rows(it)
+
+        async def yes(*_: Any) -> bool:
+            return True
+
+        async def indexed() -> frozenset[tuple[str, str]]:
+            return frozenset()
+
+        monkeypatch.setattr(connection, "query", query)
+        monkeypatch.setattr(connection, "_indexed", indexed)
+        monkeypatch.setattr(connection, "_calls", yes)
+        monkeypatch.setattr(connection, "_calls_nulls_equal", yes)
+        monkeypatch.setattr(connection, "_calls_era", yes)
+        sql = await connection._compiled(spec)
+    assert "G_NODE" in sql.statement.text.upper()
+
+
+def test_sqlite_compiles_a_search_knowing_the_vector_indexes_it_is_given() -> None:
+    spec = QuerySpecification[Any](cypher_statement(SEARCH)).finalized_copy("SQL")
+    statement, _, compiled = sqlite_connection._compiled(spec, "g", (CHUNK_COS,))
+    assert compiled
+    assert "drivine_similarity" in statement
+    with pytest.raises(DrivineError, match="does not exist"):
+        sqlite_connection._compiled(spec, "g")

@@ -15,6 +15,7 @@ from drivine.connection.postgres.postgres_cursor import PostgresCursor
 from drivine.connection.postgres.postgres_non_finite import read_compiled
 from drivine.connection.postgres.postgres_result_mapper import PostgresResultMapper
 from drivine.connection.postgres.postgres_spec_compiler import PostgresSpecCompiler
+from drivine.connection.vector_index_catalog import vector_indexes
 from drivine.cursor.cursor_specification import CursorSpecification
 from drivine.cypher.cypher_specification import RESULT, cypher_compiled
 from drivine.cypher.shared_compiler import drained
@@ -118,7 +119,8 @@ class PostgresConnection(Connection):
         refusal as a row reaches it calls the graph's `<graph>_fail`, which fails with the compiler's message alone
         (drivine-cypher-spec#400), where the statement has one and the store keeps the function: asked only of such a
         statement, which is compiled again to cast the message to a number, as before, where it doesn't. See
-        PostgresStoredFunctions.
+        PostgresStoredFunctions. A statement that may search a vector index is compiled knowing the graph's (see
+        vector_index_catalog).
         """
         statement = finalized.statement
         if statement is not None and statement.language == "CYPHER" and isinstance(finalized.parameters, Mapping):
@@ -126,10 +128,13 @@ class PostgresConnection(Connection):
             # statement's only: plain SQL's psycopg binds as given, so an iterable it adapts (a Multirange) stays one.
             finalized.parameters = drained(finalized.parameters)
         stored = self.list_text_stored
-        sql, cypher = cypher_compiled(finalized, "POSTGRES", self.graph, fail_stored=True, list_text_stored=stored)
+        indexes = await vector_indexes(self, "POSTGRES", self.graph, finalized)
+        sql, cypher = cypher_compiled(
+            finalized, "POSTGRES", self.graph, fail_stored=True, list_text_stored=stored, vector_indexes=indexes
+        )
         if cypher is None or not cypher.calls_stored_fail or await self._keeps_fail():
             return sql, cypher
-        return cypher_compiled(finalized, "POSTGRES", self.graph, list_text_stored=stored)
+        return cypher_compiled(finalized, "POSTGRES", self.graph, list_text_stored=stored, vector_indexes=indexes)
 
     async def _keeps_fail(self) -> bool:
         """

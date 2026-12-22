@@ -12,6 +12,7 @@ module writes is pinned there, and search.yaml's `writes` run it on a store.
 from __future__ import annotations
 
 import json
+import logging
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -31,6 +32,7 @@ from drivine.connection.sqlite import sqlite_session
 from drivine.connection.sqlite.sqlite_connection import SqliteConnection
 from drivine.connection.sqlite.sqlite_connection_provider import SqliteConnectionProvider
 from drivine.connection.sqlite.sqlite_session import SqliteSession
+from drivine.cursor.cursor_specification import CursorSpecification
 from drivine.cypher import shared_compiler
 from drivine.cypher.shared_compiler import SearchIndex, SearchPlan, full_text_search
 from drivine.drivine_error import DrivineError
@@ -374,6 +376,48 @@ class TestTheConnection:
             assert caught_up == [{"v": "indexed"}]
             await connection.commit_transaction()
             assert await connection.query(QuerySpecification("SELECT COUNT(*) AS n FROM side_q")) == [{"n": 0}]
+        finally:
+            await connection.release()
+            await provider.end()
+
+    async def test_the_statement_logged_on_a_catch_up_that_cant_write_is_the_search_planned_again(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ):
+        provider = SqliteConnectionProvider("catch-up", str(tmp_path / "graph.db"))
+        connection = await provider.connect()
+        assert isinstance(connection, SqliteConnection)
+        try:
+            for statement in SETUP:
+                await connection.query(QuerySpecification(statement))
+            statement = GraphStatement(
+                SEARCH, catch_up=FullTextCatchUp(BEHIND, CATCH_UP, lambda: GraphStatement(WITHOUT, {"_cy_ft0": 1}))
+            )
+            connection.session.execute("PRAGMA query_only = 1", {}).close()
+            with caplog.at_level(logging.DEBUG, logger="drivine.statements"):
+                assert await connection.query(statement.spec()) == [{"read": "unindexed", "held": 0}]
+            logged = [it.getMessage() for it in caplog.records if it.name == "drivine.statements"]
+            assert len(logged) == 1
+            assert WITHOUT in logged[0]
+            assert "'_cy_ft0': 1" in logged[0]
+            assert SEARCH not in logged[0]
+        finally:
+            await connection.release()
+            await provider.end()
+
+    async def test_a_cursor_over_a_search_that_reads_the_fts5_table_is_refused_as_it_wouldnt_catch_the_table_up(
+        self, tmp_path: Path
+    ):
+        provider = SqliteConnectionProvider("catch-up", str(tmp_path / "graph.db"))
+        connection = await provider.connect()
+        assert isinstance(connection, SqliteConnection)
+        try:
+            for statement in SETUP:
+                await connection.query(QuerySpecification(statement))
+            cursor = CursorSpecification[Any](SEARCH)
+            cursor.full_text_catch_up = FullTextCatchUp(BEHIND, CATCH_UP, lambda: GraphStatement(WITHOUT))
+            with pytest.raises(DrivineError, match="catches the table up before it runs, which a cursor doesn't"):
+                await connection.open_cursor(cursor)
+            assert await connection.query(QuerySpecification("SELECT COUNT(*) AS n FROM side_q")) == [{"n": 1}]
         finally:
             await connection.release()
             await provider.end()

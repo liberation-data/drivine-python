@@ -1,0 +1,249 @@
+# Written by scripts/unasync.py from tests/integration/test_search_spec.py:
+# change that, and run the script again.
+"""
+The spec's search.yaml on each store, through `load_matching`: each case's searches find the nodes it says, and each
+store ranks the corpus as closely to Neo4j's recorded ranking as its bar says. The steps search.yaml's `today` says a
+store fails are held in tests/cypher/search_spec.HELD, and must still fail. drivine4j's SearchSpecCrossEngineTest,
+ported: Postgres runs with the full-text indexes made and without them, as the index only narrows the nodes read, and
+Oracle without them (`oracle`, scored by BM25) and with them (`oracle-text`, Oracle Text).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Annotated, Any
+
+import pytest
+
+from drivine.sync import (
+    DatabaseType,
+    FullTextIndex,
+    NodeFragment,
+    NodeId,
+    PersistenceManager,
+    PersistenceManagerFactory,
+    QuerySpecification,
+    StatelessGraphObjectManager,
+    full_text_index,
+)
+from tests.cypher.search_spec import (
+    Case,
+    Index,
+    Search,
+    StoreFailed,
+    check_case,
+    check_holds,
+    load,
+)
+from tests.sync_integration.conftest import ORACLE, POSTGRES, SQLITE
+from tests.sync_integration.sql_cypher_fixtures import SQL_TYPES, for_store
+
+SPEC = load()
+
+
+class SpecNode(NodeFragment):
+    """A node search.yaml names its hits by: its `id`."""
+
+    id: Annotated[str, NodeId()]
+
+
+class SpecDoc(SpecNode, labels=["Doc"]):
+    body: Annotated[str, FullTextIndex()]
+
+
+class SpecPaper(SpecNode, labels=["Paper"], schema=[FullTextIndex(["title", "body"])]):
+    """Searched over two properties, either of which a node may lack."""
+
+    title: str | None = None
+    body: str | None = None
+
+
+class SpecArticle(SpecNode, labels=["Article"]):
+    title: str | None = None
+    body: Annotated[str, FullTextIndex()]
+
+
+class SpecEscapedLabel(SpecNode, labels=["It's \\label"]):
+    """A label with a quote and a backslash in it, which each engine is given escaped (drivine4j#767)."""
+
+    body: Annotated[str, FullTextIndex()]
+
+
+MODELS: dict[tuple[str, tuple[str, ...]], type[SpecNode]] = {
+    ("Doc", ("body",)): SpecDoc,
+    ("Paper", ("title", "body")): SpecPaper,
+    ("Article", ("body",)): SpecArticle,
+    ("It's \\label", ("body",)): SpecEscapedLabel,
+}
+"""The model class each search of search.yaml loads: its label and the properties of its full-text index."""
+
+
+@dataclass(frozen=True)
+class Store:
+    """A store as search.yaml names it, the database registered for it, and whether its full-text indexes are made."""
+
+    name: str
+    database: str
+    indexed: bool = True
+
+
+STORES = [
+    Store("neo4j", "default"),
+    Store("memgraph", "memgraph"),
+    Store("falkordb", "falkordb"),
+    *([Store("postgres", "postgres"), Store("postgres", "postgres", indexed=False)] if POSTGRES else []),
+    *([Store("oracle", "oracle", indexed=False), Store("oracle-text", "oracle")] if ORACLE else []),
+    *([Store("sqlite", "sqlite")] if SQLITE else []),
+]
+"""The stores the environment has: Postgres with its full-text indexes made and without, Oracle without and with."""
+
+
+def _id(store: Store) -> str:
+    return store.name if store.indexed or store.name == "oracle" else f"{store.name}-unindexed"
+
+
+def model(search: Search | tuple[str, tuple[str, ...]]) -> type[SpecNode]:
+    key = (search.label, search.properties) if isinstance(search, Search) else search
+    found = MODELS.get(key)
+    if found is None:
+        raise AssertionError(f"No model class for a search of {key[0]} on {list(key[1])}")
+    return found
+
+
+class Runner:
+    """search.yaml's searches on one store, through its object manager."""
+
+    def __init__(self, store: Store, manager: PersistenceManager) -> None:
+        self.store = store
+        self.manager = manager
+        self.gom = StatelessGraphObjectManager(manager)
+        self.sql = manager.type in SQL_TYPES
+
+    def clear(self) -> None:
+        statement = "DELETE FROM drivine_node" if self.sql else "MATCH (n) DETACH DELETE n"
+        self.manager.execute(QuerySpecification(statement))
+
+    def write(self, cypher: str, parameters: dict[str, Any] | None = None) -> None:
+        """Writes `cypher`, bound with `parameters`: through compiled Cypher on a SQL store."""
+        for_store(self.manager).execute(QuerySpecification[Any](cypher.strip()).bind(parameters or {}))
+
+    def settle(self) -> None:
+        """Waits for the indexes to hold what was written, where they fill after the write."""
+        if self.manager.type == DatabaseType.NEO4J:
+            self.manager.execute(QuerySpecification("CALL db.awaitIndexes(60)"))
+
+    def held_full_texts(self, labels: set[str]) -> set[tuple[str, tuple[str, ...]]]:
+        return {(it.label, it.properties) for it in self.gom.indexes.list("FULLTEXT") if it.label in labels}
+
+    def ready(self, indexes: tuple[Index, ...], parameters: dict[str, Any] | None = None, *, graph: str) -> None:
+        """
+        Empties the graph, makes `indexes` where the store makes them, writes, and waits for the indexes to hold it. A
+        full-text index on one of their labels that another test left is dropped first: on a shared Memgraph, another
+        index on `Paper(body)` changed what a search of `Paper(title, body)` found. Where the store makes none, every
+        full-text index on their labels is dropped: `oracle` and unindexed `postgres` share a database with
+        `oracle-text` and indexed `postgres`, whose indexes would otherwise answer their searches (drivine4j gives each
+        a graph of its own).
+        """
+        self.clear()
+        wanted = {(it.label, it.properties) for it in indexes} if self.store.indexed else set()
+        for label, properties in self.held_full_texts({it.label for it in indexes}) - wanted:
+            self.gom.indexes.drop(full_text_index(label, properties))
+        if self.store.indexed:
+            for it in indexes:
+                self.gom.indexes.ensure(full_text_index(it.label, it.properties))
+        self.write(graph, parameters)
+        if self.store.indexed:
+            self.settle()
+
+    def search(self, search: Search) -> list[str]:
+        """
+        A search's hits, by id, best first, with no threshold. Its model class is found outside the `try`, so that one
+        the file names and MODELS lacks fails the run, and isn't taken, in a held step, for the store's failure.
+        """
+        found = model(search)
+        try:
+            hits = self.gom.load_matching(found, search.query, top_k=search.top_k, threshold=0.0)
+        except Exception as failure:  # The store's or Drivine's refusal, as the step's `error` names it.
+            raise StoreFailed(failure) from failure
+        return [it.value.id for it in hits]
+
+
+@pytest.fixture(params=STORES, ids=[_id(it) for it in STORES])
+def runner(request: pytest.FixtureRequest, factory: PersistenceManagerFactory) -> Runner:
+    store: Store = request.param
+    return Runner(store, factory.get(store.database))
+
+
+def test_each_hold_names_a_case_steps_and_stores_the_file_has() -> None:
+    check_holds(SPEC)
+    for case in SPEC.cases:
+        for step in case.steps:
+            model(step.search)
+
+
+def _run(runner: Runner, case: Case) -> None:
+    """
+    Runs each step of `case` that runs on the store, then checks them (check_case). A search that crashes the runner,
+    not the store, raises here, before any hold is looked at, so a hold doesn't hide it.
+    """
+    found: dict[int, list[str] | StoreFailed] = {}
+    for index, step in enumerate(case.steps):
+        if step.runs_on(runner.store.name):
+            try:
+                found[index] = runner.search(step.search)
+            except StoreFailed as failed:
+                found[index] = failed
+
+    def hits(index: int) -> list[str]:
+        result = found[index]
+        if isinstance(result, StoreFailed):
+            raise result
+        return result
+
+    check_case(case, runner.store.name, hits)
+
+
+@pytest.mark.parametrize("case", SPEC.cases, ids=[it.name for it in SPEC.cases])
+def test_search_spec(runner: Runner, case: Case) -> None:
+    runner.ready(SPEC.indexes, graph=SPEC.graph)
+    _run(runner, case)
+
+
+def test_a_case_searches_only_the_indexes_it_makes_not_one_another_test_left_on_its_label(runner: Runner) -> None:
+    """
+    A full-text index of another shape on a label search.yaml searches, left by another test, is gone once a case is
+    ready. The file's own indexes are dropped first: on FalkorDB, whose full-text index covers a whole label, one a case
+    made earlier would take in the one left, and nothing would be left to drop.
+    """
+    if not runner.store.indexed:
+        pytest.skip(f"{runner.store.name} makes no full-text index")
+    several = [it for it in SPEC.indexes if len(it.properties) > 1]
+    assert several, "search.yaml has no index over several properties"
+    labels = {it.label for it in SPEC.indexes}
+    for it in SPEC.indexes:
+        runner.gom.indexes.drop(full_text_index(it.label, it.properties))
+    left = {(it.label, it.properties[1:]) for it in several}
+    for label, properties in left:
+        runner.gom.indexes.ensure(full_text_index(label, properties))
+    assert left <= runner.held_full_texts(labels), f"{runner.store.name} doesn't hold the indexes left"
+    runner.ready(SPEC.indexes, graph="RETURN 1")
+    held = runner.held_full_texts(labels)
+    assert held == {(it.label, it.properties) for it in SPEC.indexes}, f"{runner.store.name} holds {held}"
+
+
+def test_the_store_ranks_the_corpus_as_closely_to_neo4j_as_its_bar_says(runner: Runner) -> None:
+    ranking = SPEC.ranking
+    runner.ready((ranking.index,), {"rows": ranking.rows()}, graph=ranking.write)
+    search = model((ranking.label, ranking.properties))
+    ranked: dict[str, list[str]] = {}
+    for query, _ in ranking.queries:
+        hits = runner.gom.load_matching(search, query, top_k=ranking.top, threshold=0.0)
+        ranked[query] = [it.value.id for it in hits]
+    agreement = ranking.agreement(ranked)
+    print(f"search.yaml's ranking, on {_id(runner.store)}: {agreement}")
+    bar = ranking.bar(runner.store.name)
+    if bar is None:
+        pytest.skip(f"search.yaml holds {runner.store.name}'s ranking to no bar")
+    assert agreement.same_top >= bar.same_top and agreement.overlap >= bar.overlap, (
+        f"On {runner.store.name}, {agreement}; its bar is {bar.same_top} and {bar.overlap}"
+    )

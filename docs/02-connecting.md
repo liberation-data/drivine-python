@@ -356,8 +356,13 @@ database in memory or in a temporary file. There is no migration: make a new fil
   raw `where` is compared with the property's JSON, the tag a save holds it as, so `n.at = $when` finds nothing: compare
   dates in the query DSL.
 - A range index or a uniqueness constraint is a partial index over the property as a statement reads it, for the
-  label's nodes. A vector or a full-text index is recorded and nothing is made for it: `load_nearest` and
-  `load_matching` measure every node of the label, and `load_matching` scores by BM25, as Postgres does.
+  label's nodes. A vector index is recorded and nothing is made for it: `load_nearest` measures every node of the
+  label. A full-text index is an FTS5 table of the label's nodes' words, which the node table's triggers queue each
+  node written for, so a tool other than Drivine may write the file too; `load_matching` catches the table up before
+  it reads it, and scores by BM25, as Postgres does. Where the catch-up can't write, on a connection that may only read
+  or a file another connection keeps locked, the search reads every node of the label instead, slower and never stale,
+  without waiting for the lock. An index made by an earlier version is a record alone, and its search reads every node
+  of the label.
 - `matches` takes a regular expression in Java's dialect, as on drivine4j, matched against the whole value: a
   `REGEXP`, the shared module's, reads it as Java does, and refuses what it can't read so, such as a look-behind.
 

@@ -73,8 +73,9 @@ class SqliteBackend:
 
     A save, a patch and a relationship are the plan of steps Postgres carries out (see PostgresSaveBuilder and
     PostgresWrites), carried out by the function Drivine registers on each connection (see sqlite_functions). A delete
-    that counts selects what it deletes and hands it to another. A search measures every node it may find: SQLite has
-    no vector index, and a full-text index is not made yet.
+    that counts selects what it deletes and hands it to another. A vector search measures every node it may find, as
+    SQLite has no vector index; a full-text search reads its index's FTS5 table where the shared module made one,
+    caught up first (see SqliteSearch.matching), and every node of the label where it didn't.
 
     The store is made by the connection provider, on its first connection (see GraphTables).
     """

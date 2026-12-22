@@ -395,7 +395,7 @@ MEMGRAPH_SCHEMA = SchemaGrammar(
         if len(spec.properties) == 1
         else f"CREATE TEXT INDEX {quote_name(item_name(spec))} ON {label_expression([spec.label])}"
     ],
-    drop_full_text=lambda spec, name: [f"DROP TEXT INDEX {name or item_name(spec)}"],
+    drop_full_text=lambda spec, name: [f"DROP TEXT INDEX {quote_name(name or item_name(spec))}"],
 )
 
 

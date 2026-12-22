@@ -453,6 +453,63 @@ class TestTheSession:
         assert queued(session) == 1
         assert not session.in_transaction
 
+    @staticmethod
+    def ended_by_sqlite(session: SqliteSession, monkeypatch: pytest.MonkeyPatch) -> None:
+        """The catch-up turned away as busy, SQLite having ended the transaction it ran in as it failed."""
+        execute = session.execute
+
+        def busy_and_ended(statement: str, parameters: Any) -> Any:
+            if statement == CATCH_UP[1]:
+                session.connection.execute("ROLLBACK").close()
+                raise apsw.BusyError("database is locked")
+            return execute(statement, parameters)
+
+        monkeypatch.setattr(session, "execute", busy_and_ended)
+
+    def test_a_search_whose_own_transaction_sqlite_ended_as_the_catch_up_couldnt_write_falls_back_in_a_new_one(
+        self, session: SqliteSession, monkeypatch: pytest.MonkeyPatch
+    ):
+        self.ended_by_sqlite(session, monkeypatch)
+        statements: list[str] = []
+        session.connection.exec_trace = lambda _cursor, sql, _bindings: statements.append(sql.strip()) or True
+        found = session.searched(SEARCH, {}, BEHIND, CATCH_UP, replanned)
+        session.connection.exec_trace = None
+        assert found == [{"read": "unindexed", "held": 0}]
+        # The index-less plan reads in a new transaction of its own, where SQLite ended the first, then commits.
+        assert statements[-3:] == ["ROLLBACK", "BEGIN DEFERRED", "COMMIT"]
+        assert not session.connection.in_transaction
+        assert not session.in_transaction
+        assert queued(session) == 1
+
+    def test_a_callers_transaction_sqlite_ended_as_the_catch_up_couldnt_write_is_raised_not_hidden(
+        self, session: SqliteSession, monkeypatch: pytest.MonkeyPatch
+    ):
+        session.begin()
+        session.execute("INSERT INTO side (nid, w) VALUES (7, 'before')", {}).close()
+        self.ended_by_sqlite(session, monkeypatch)
+        with pytest.raises(apsw.BusyError):
+            session.searched(SEARCH, {}, BEHIND, CATCH_UP, replanned)
+        monkeypatch.undo()
+        assert not session.connection.in_transaction
+        session.rollback()
+        assert not session.in_transaction
+        # What the caller wrote went with its transaction.
+        assert session.query("SELECT COUNT(*) AS n FROM side", {}) == [{"n": 0}]
+        assert queued(session) == 1
+
+    def test_a_search_whose_own_transaction_sqlite_refuses_to_commit_is_rolled_back_not_left_open(
+        self, session: SqliteSession
+    ):
+        session.execute(
+            "CREATE TABLE owned (nid INTEGER REFERENCES side (nid) DEFERRABLE INITIALLY DEFERRED)", {}
+        ).close()
+        # A deferred foreign key the catch-up breaks is refused at COMMIT, which leaves the transaction open.
+        with pytest.raises(apsw.ConstraintError, match="FOREIGN KEY"):
+            session.searched(SEARCH, {}, BEHIND, (*CATCH_UP, "INSERT INTO owned (nid) VALUES (99)"), replanned)
+        assert not session.connection.in_transaction
+        assert not session.in_transaction
+        assert queued(session) == 1
+
 
 class TestTheConnection:
     async def test_a_search_the_catch_up_cant_write_for_runs_planned_again_with_its_values_and_its_page(
@@ -537,12 +594,12 @@ class TestTheHost:
         assert sqlite_session.MINIMUM_VERSION >= (3, 43, 0)
         assert "ENABLE_FTS5" in apsw.compile_options
 
-    def test_drivine_fail_is_registered_as_not_deterministic_so_sqlite_never_works_it_out_before_a_row_needs_it(
+    def test_drivine_fail_is_registered_as_not_deterministic_as_a_failure_is_no_value_to_work_out_ahead(
         self, session: SqliteSession
     ):
-        # An FTS5 search fails by drivine_fail('…') of constant text where the label's figures are gone: a
-        # deterministic function of constant arguments SQLite may work out once, as the statement starts, failing
-        # every search (the module's README, "Full-text search").
+        # An FTS5 search fails by drivine_fail('…') of constant text where the label's figures are gone. SQLite doesn't
+        # work it out ahead in the shape the module writes, so this is a guard: a failure is no value to work out ahead
+        # of the row that needs it, so the function is registered as not deterministic.
         [flags] = session.query("SELECT flags FROM pragma_function_list WHERE name = 'drivine_fail' AND narg = 1", {})
         assert flags["flags"] & apsw.SQLITE_DETERMINISTIC == 0
 

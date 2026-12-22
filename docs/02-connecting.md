@@ -364,7 +364,9 @@ database in memory or in a temporary file. There is no migration: make a new fil
   another connection makes meanwhile is found by the next search, never half read by this one. Where the catch-up
   can't write, on a connection that may only read, a file another connection keeps locked, or one written since the
   search's snapshot began, the search reads every node of the label instead, in the same snapshot, slower and never
-  stale, without waiting for the lock; your transaction goes on. After a bulk load, ensure the index or run one search
+  stale, without waiting for the lock; your transaction goes on. Where SQLite itself ends the transaction as the
+  catch-up is turned away, a search outside a transaction of yours reads every node in a new one, and one within yours,
+  which is then gone, raises the failure. After a bulk load, ensure the index or run one search
   before serving: the first search catches the table up with every node written since, at about 37 µs a node. An index made by an earlier version is a record alone, and its search reads every node
   of the label until it is made again: ensuring it keeps it, saying so once in a warning, and the index manager's
   `recreate` or SchemaManager's `recreate_all` makes its FTS5 table.

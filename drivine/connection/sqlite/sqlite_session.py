@@ -209,8 +209,11 @@ class SqliteSession:
         (SQLITE_READONLY) or locked by another (SQLITE_BUSY, SQLITE_LOCKED), or another connection wrote after the
         snapshot began (SQLITE_BUSY_SNAPSHOT), the savepoint is rolled back and `without()`'s statement and values are
         run in its place, in the same snapshot: the search planned with no FTS5 table, which reads no part of the index,
-        slower and never stale. A caller's transaction goes on as it was. Any other failure rolls the search's own
-        transaction or savepoint back, and is raised.
+        slower and never stale. A caller's transaction goes on as it was. Where SQLite itself ended the transaction as
+        the catch-up failed so, the search's own transaction is begun again and `without()` read in it: it reads the
+        node table alone, consistent in any one snapshot, a later one here; a caller's transaction that SQLite ended is
+        gone, and the failure is raised, so as not to hide that. Any other failure rolls the search's own transaction or
+        savepoint back, and is raised.
         """
         own = not self.in_transaction
         if own:
@@ -219,7 +222,12 @@ class SqliteSession:
         else:
             self.connection.execute(f"SAVEPOINT {SEARCH_SAVEPOINT}").close()
         try:
-            found = self._searched_in_one_snapshot(statement, parameters, behind, catch_up, without)
+            found = self._searched_in_one_snapshot(statement, parameters, behind, catch_up, without, own)
+            # Ended within the try: a COMMIT SQLite refuses, as for a deferred foreign key, leaves the transaction open.
+            if own:
+                self.commit()
+            else:
+                self.connection.execute(f"RELEASE {SEARCH_SAVEPOINT}").close()
         except BaseException:
             if own:
                 self.rollback()
@@ -227,10 +235,6 @@ class SqliteSession:
                 # A failure SQLite rolls the whole transaction back for, as a full disk, leaves no savepoint.
                 self._undone(SEARCH_SAVEPOINT)
             raise
-        if own:
-            self.commit()
-        else:
-            self.connection.execute(f"RELEASE {SEARCH_SAVEPOINT}").close()
         return found
 
     def _searched_in_one_snapshot(
@@ -240,15 +244,21 @@ class SqliteSession:
         behind: str,
         catch_up: Sequence[str],
         without: Callable[[], tuple[str, Any]],
+        own: bool,
     ) -> list[dict[str, Any]]:
-        """`searched`'s check, catch-up and search, in the transaction or savepoint it opened."""
+        """`searched`'s check, catch-up and search, in the transaction or savepoint it opened, its `own` or not."""
         if not self._first_value(behind):
             return self.query(statement, parameters)
         try:
             self._caught_up(catch_up)
         except apsw.Error as error:
-            if not (isinstance(error, apsw.ReadOnlyError) or locked(error)) or not self.connection.in_transaction:
+            if not (isinstance(error, apsw.ReadOnlyError) or locked(error)):
                 raise
+            if not self.connection.in_transaction:
+                if not own:
+                    raise
+                # SQLite ended the search's own transaction: `without()` reads in a new one, which `searched` commits.
+                self.connection.execute("BEGIN DEFERRED").close()
             logger.debug("A full-text index's catch-up couldn't write (%s); the search reads no FTS5 table.", error)
             replanned, values = without()
             return self.query(replanned, values)

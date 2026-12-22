@@ -1,0 +1,166 @@
+# Written by scripts/unasync.py from tests/integration/sql/test_vector_query_nodes.py:
+# change that, and run the script again.
+"""
+Neo4j's `CALL db.index.vector.queryNodes(name, k, vector)` on each SQL store, through a PersistenceManager: compiled by
+the shared module given the graph's vector indexes as its catalog records them
+(liberation-data/drivine-cypher-spec#160), so a search finds an index made through the schema API by its name, and one
+Neo4j's DDL made by the DDL's name, and scores its nodes as Neo4j does: (1 + cos) / 2 by cosine, 1 / (1 + d²) by
+euclidean. An index the graph has not made is refused as Neo4j refuses one that doesn't exist, and so is a `k` or a
+vector Neo4j fails. Each test has a graph of its own, so the indexes are its alone.
+"""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Iterator
+from typing import Any
+
+import pytest
+
+from drivine.backend.oracle.oracle_graph import OracleGraph
+from drivine.connection.database_type import DatabaseType
+from drivine.query.statement import cypher_statement
+from drivine.sync import (
+    DrivineError,
+    PersistenceManager,
+    PersistenceManagerFactory,
+    QuerySpecification,
+    StatelessGraphObjectManager,
+    vector_index,
+)
+from tests.sync_integration.sql.new_graph import drop_graph, registry_on
+
+TOLERANCE = 1e-6
+
+CHUNKS = (
+    "CREATE (:Chunk {id: 'a', embedding: [1.0, 0.0, 0.0]}), (:Chunk {id: 'b', embedding: [0.0, 1.0, 0.0]}), "
+    "(:Chunk {id: 'c', embedding: [0.6, 0.8, 0.0]}), (:Chunk {id: 'g', embedding: [-1.0, 0.0, 0.0]}), "
+    "(:Chunk {id: 'f'}), (:Other {id: 'o', embedding: [1.0, 0.0, 0.0]}), "
+    "(:Place {id: 'p', embedding: [3.0, 4.0, 0.0]}), (:Place {id: 'q', embedding: [0.0, 0.0, 0.0]}), "
+    "(:Place {id: 'r', embedding: [1.0, 1.0, 1.0]})"
+)
+"""
+The nodes searched. From [1, 0, 0] by cosine, `a` scores 1.0, `c` 0.8, `b` 0.5 and `g` 0.0; `f` has no embedding, and
+`o` isn't a Chunk. From [0, 0, 0] by euclidean, `q` scores 1.0, `r` 1 / (1 + 3) and `p` 1 / (1 + 25).
+"""
+
+SEARCH = "CALL db.index.vector.queryNodes({name}, {k}, {vector}) YIELD node, score RETURN node.id AS id, score"
+
+
+class Graph:
+    """A graph of the test's own on one SQL store, and the managers over it."""
+
+    def __init__(self, store: str, name: str) -> None:
+        self.store = store
+        self.name = name
+        self.registry = registry_on(store, name)
+        self.pm: PersistenceManager = PersistenceManagerFactory(self.registry).get(store, "NON_TRANSACTIONAL")
+        self.gom = StatelessGraphObjectManager(self.pm)
+
+    def cypher(self, statement: str, parameters: dict[str, Any] | None = None) -> list[Any]:
+        return self.pm.query(QuerySpecification[Any](cypher_statement(statement)).bind(parameters))
+
+    def search(
+        self, name: str, k: Any = 2, vector: Any = "[1.0, 0.0, 0.0]", parameters: dict[str, Any] | None = None
+    ) -> list[tuple[str, float]]:
+        rows = self.cypher(SEARCH.format(name=name, k=k, vector=vector), parameters)
+        return [tuple(it.values()) if isinstance(it, dict) else tuple(it) for it in rows]  # pyright: ignore[reportUnknownArgumentType, reportUnknownVariableType]
+
+    def ddl(self, statement: str) -> None:
+        self.pm.execute(QuerySpecification[Any](cypher_statement(statement)))
+
+    def sql(self, statement: str) -> list[Any]:
+        return self.pm.query(QuerySpecification[Any](statement))
+
+    def drop(self) -> None:
+        if self.pm.type is DatabaseType.ORACLE:
+            for label in ("Chunk", "Place"):
+                table = OracleGraph(self.name).vectors(label, "embedding")
+                self.pm.execute(QuerySpecification[Any](f"DROP TABLE IF EXISTS {table} PURGE"))
+        drop_graph(self.pm, self.name)
+        self.registry.close()
+
+
+@pytest.fixture
+def graph(store: str) -> Iterator[Graph]:
+    made = Graph(store, f"vqn_{uuid.uuid4().hex[:8]}")
+    try:
+        yield made
+    finally:
+        made.drop()
+
+
+def assert_scored(expected: list[tuple[str, float]], actual: list[tuple[str, float]]) -> None:
+    assert [id for id, _ in actual] == [id for id, _ in expected], f"scored {actual}"
+    for (id, score), (_, got) in zip(expected, actual, strict=True):
+        assert got == pytest.approx(score, abs=TOLERANCE), f"{id} in {actual}"
+
+
+def test_finds_an_index_the_schema_api_made_by_its_name_and_scores_by_cosine_as_neo4j(graph: Graph):
+    graph.gom.indexes.ensure(vector_index("Chunk", "embedding", 3))
+    graph.cypher(CHUNKS)
+    assert_scored([("a", 1.0), ("c", 0.8)], graph.search("'Chunk_embedding_vector'"))
+    assert_scored([("a", 1.0), ("c", 0.8), ("b", 0.5), ("g", 0.0)], graph.search("'Chunk_embedding_vector'", k=10))
+
+
+def test_finds_an_index_neo4js_ddl_made_by_the_ddls_name(graph: Graph):
+    graph.ddl(
+        "CREATE VECTOR INDEX chunk_cos FOR (c:Chunk) ON c.embedding OPTIONS {indexConfig: "
+        "{`vector.dimensions`: 3, `vector.similarity_function`: 'cosine'}}"
+    )
+    graph.cypher(CHUNKS)
+    assert_scored([("a", 1.0), ("c", 0.8)], graph.search("'chunk_cos'"))
+    # The name the schema API gives it, which it goes by too.
+    assert_scored([("a", 1.0), ("c", 0.8)], graph.search("'Chunk_embedding_vector'"))
+
+
+def test_scores_by_euclidean_as_neo4j_and_binds_k_and_the_vector_as_parameters(graph: Graph):
+    graph.gom.indexes.ensure(vector_index("Place", "embedding", 3, "EUCLIDEAN"))
+    graph.cypher(CHUNKS)
+    assert_scored(
+        [("q", 1.0), ("r", 0.25)],
+        graph.search("'Place_embedding_vector'", "$k", "$vector", {"k": 2, "vector": [0.0] * 3}),
+    )
+    # The index's table is read as the statement is compiled, so its name is written, not bound.
+    with pytest.raises(DrivineError, match="with its index named by a string"):
+        graph.search("$name", parameters={"name": "Place_embedding_vector"})
+
+
+def test_refuses_an_index_the_graph_has_not_made(graph: Graph):
+    graph.gom.indexes.ensure(vector_index("Chunk", "embedding", 3))
+    graph.cypher(CHUNKS)
+    with pytest.raises(DrivineError, match="The index 'missing' does not exist"):
+        graph.search("'missing'")
+
+
+def test_refuses_a_k_or_a_vector_neo4j_fails(graph: Graph):
+    graph.gom.indexes.ensure(vector_index("Chunk", "embedding", 3))
+    with pytest.raises(DrivineError, match="takes a whole number of neighbours, not 2.0"):
+        graph.search("'Chunk_embedding_vector'", k="2.0")
+    with pytest.raises(DrivineError, match="takes a number of neighbours from 1 to 2147483647, not 0"):
+        graph.search("'Chunk_embedding_vector'", k=0)
+    with pytest.raises(DrivineError, match="is of vectors of 3 dimensions, and the query vector has 2"):
+        graph.search("'Chunk_embedding_vector'", vector="[1.0, 0.0]")
+
+
+def test_refuses_a_search_on_a_graph_whose_catalog_is_not_there_as_one_of_an_index_not_made(graph: Graph):
+    graph.cypher(CHUNKS)
+    graph.sql(
+        f"DROP TABLE {graph.name}_schema PURGE"
+        if graph.pm.type is DatabaseType.ORACLE
+        else f"DROP TABLE {graph.name}_schema"
+    )
+    with pytest.raises(DrivineError, match="The index 'Chunk_embedding_vector' does not exist"):
+        graph.search("'Chunk_embedding_vector'")
+
+
+def test_postgres_finds_an_index_whose_hnsw_index_was_dropped_through_its_record(graph: Graph):
+    if graph.pm.type is not DatabaseType.POSTGRES:
+        pytest.skip("Only Postgres makes an index object a record outlives: SQLite makes none, Oracle a side table.")
+    graph.gom.indexes.ensure(vector_index("Chunk", "embedding", 3))
+    graph.cypher(CHUNKS)
+    (made,) = graph.sql(f"SELECT object_name FROM {graph.name}_schema WHERE kind = 'VECTOR_INDEX'")
+    graph.sql(f"DROP INDEX {made['object_name']}")
+    # The schema listing leaves out a record whose object is gone; a search reads the record as it is.
+    assert graph.gom.indexes.list("VECTOR") == []
+    assert_scored([("a", 1.0), ("c", 0.8)], graph.search("'Chunk_embedding_vector'"))

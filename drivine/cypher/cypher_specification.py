@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 import copy
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any, Literal, TypeVar
 
-from drivine.cypher.shared_compiler import compile_cypher, drained
+from drivine.cypher.shared_compiler import VectorIndexEntry, compile_cypher, drained
 from drivine.cypher.sql.compiled_cypher import CompiledCypher
 from drivine.drivine_error import DrivineError
 from drivine.query.query_specification import QuerySpecification
@@ -26,6 +26,7 @@ def cypher_compiled(
     temporal_arithmetic_stored: bool = True,
     fail_stored: bool = False,
     list_text_stored: bool = False,
+    vector_indexes: Sequence[VectorIndexEntry] = (),
 ) -> tuple[QuerySpecification[T], CompiledCypher | None]:
     """
     The specification, with a Cypher statement compiled to the store's SQL over the graph's tables by the shared
@@ -36,7 +37,9 @@ def cypher_compiled(
     `nulls_equal` and `text_float`, `era`, and `temporal_arith` and `list_text`: the compiler says which it calls; and
     `indexed_properties` are the labelled indexes a key equality may be read through. On Postgres and Oracle
     `fail_stored` says whether a refusal as a row reaches it calls the graph's `<graph>_fail`, and on Postgres
-    `list_text_stored` whether `toString()` of a list calls its `<graph>_list_text` (see compile_cypher).
+    `list_text_stored` whether `toString()` of a list calls its `<graph>_list_text` (see compile_cypher). On every SQL
+    store `vector_indexes` are the graph's vector indexes, which `db.index.vector.queryNodes` finds by name (see
+    vector_index_records).
     """
     statement = spec.statement
     if statement is None or statement.language != "CYPHER":
@@ -56,6 +59,7 @@ def cypher_compiled(
             temporal_arithmetic_stored=temporal_arithmetic_stored,
             fail_stored=fail_stored,
             list_text_stored=list_text_stored,
+            vector_indexes=vector_indexes,
         )
     except DrivineError as error:
         if error.spec is None:

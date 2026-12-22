@@ -1,0 +1,173 @@
+"""
+The graph's vector indexes as its catalog (`<graph>_schema`) records them, which a Cypher statement on a SQL store
+searches by name with `db.index.vector.queryNodes(name, k, vector)`: a SQL store keeps no index a statement can name, so
+the shared compiler is told which there are (`graph.vectorIndexes`, its README's "Vector search in the module"), and
+refuses one it isn't told of, as Neo4j refuses an index that doesn't exist.
+
+The records are read as they are, every record of a vector index, and not through the schema listing, which leaves out a
+record whose object is gone so that `ensure` makes it again: the Cypher spec's README ("Vector search") says a
+statement finds an index through its record, kept where Postgres's HNSW index was dropped, as SQLite never makes one,
+and then measures every node of the label.
+
+They are read only for a statement that may call the procedure (`searches_vectors`), and read again for each such
+statement, never kept: which indexes there are decides what a statement means, not only how it is written, so an
+index made or dropped by another process a moment before is found as it now is.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+import logging
+from collections.abc import Iterable, Mapping
+from typing import Any, cast
+
+from drivine.backend.oracle.oracle_schema_grammar import recorded_as
+from drivine.backend.postgres.postgres_statement import value_of
+from drivine.backend.sql.sql_catalog import CATALOG_KINDS, aliases_in
+from drivine.backend.sql.sql_graph import sql_text
+from drivine.backend.sqlite.sqlite_graph import JSON_ROWS
+from drivine.cypher.shared_compiler import SharedStore, VectorIndexEntry
+
+logger = logging.getLogger("drivine.connection")
+
+PROCEDURE = "querynodes"
+"""
+What a statement that may call `db.index.vector.queryNodes` holds, in any case: the procedure's own name, so a call
+written with spaces around its dots or in backticks is caught too. A statement that only mentions it, in a string,
+reads the catalog for nothing, and is compiled as it would be.
+"""
+
+
+def searches_vectors(cypher: str) -> bool:
+    """Whether the Cypher statement may call `db.index.vector.queryNodes`, so its graph's vector indexes are read."""
+    return PROCEDURE in cypher.lower()
+
+
+def catalog_made(store: SharedStore, graph: str) -> str:
+    """
+    A query of the store's own catalog whose one value, `made`, is how many of the graph's catalog tables there are,
+    none or one: a graph no schema was ever ensured on may have none, and then has no vector index. Asked first, as
+    no statement of the store's catalog fails, where a read of a table that isn't there would, and on Postgres would
+    end the transaction it is in.
+    """
+    catalog = f"{graph}_schema"
+    if store == "POSTGRES":
+        # Names are written bare, so Postgres folds them to lower case (see PostgresGraph).
+        return (
+            'SELECT count(*) AS "made" FROM pg_catalog.pg_class c '
+            f"WHERE c.oid = to_regclass({sql_text(catalog.lower())})"
+        )
+    if store == "ORACLE":
+        return f'SELECT COUNT(*) AS "made" FROM user_tables WHERE table_name = {sql_text(catalog.upper())}'
+    return (
+        f"SELECT count(*) AS \"made\" FROM sqlite_master WHERE type = 'table' "
+        f"AND lower(name) = {sql_text(catalog.lower())}"
+    )
+
+
+def records(store: SharedStore, graph: str) -> str:
+    """
+    The query of every record of a vector index in the graph's catalog, each a JSON object `item` of its `label`,
+    `properties`, `name` and `details`, as the schema listing writes it, without the listing's test that its object is
+    there. On Oracle a record of the kind this library wrote before drivine4j's is read too (see `recorded_as`).
+    """
+    catalog = f"{graph}_schema"
+    kind = sql_text(CATALOG_KINDS["VECTOR"])
+    if store == "POSTGRES":
+        return (
+            "SELECT jsonb_build_object('label', c.label, 'properties', c.properties::jsonb, 'name', c.name, "
+            f"'details', c.details) AS \"item\" FROM {catalog} c WHERE c.kind = {kind} ORDER BY c.label, c.properties"
+        )
+    if store == "ORACLE":
+        kinds = ", ".join(sql_text(it) for it in recorded_as("VECTOR"))
+        return (
+            "SELECT JSON_OBJECT('label' VALUE c.label, 'properties' VALUE JSON(c.properties), 'name' VALUE c.name, "
+            f"'details' VALUE c.details RETURNING JSON) AS \"item\" FROM {catalog} c WHERE c.kind IN ({kinds}) "
+            "ORDER BY c.label, c.properties"
+        )
+    return (
+        f"{JSON_ROWS}\n"
+        "SELECT json_object('label', c.label, 'properties', json(c.properties), 'name', c.name, "
+        f"'details', json(c.details)) AS \"item\" FROM {catalog} c WHERE c.kind = {kind} ORDER BY c.label, c.properties"
+    )
+
+
+def made(rows: Iterable[Any]) -> bool:
+    """Whether the rows of `catalog_made` count the catalog's table."""
+    counted = [value_of(it) for it in rows]
+    return bool(counted) and int(counted[0] or 0) > 0
+
+
+def entries(rows: Iterable[Any]) -> tuple[VectorIndexEntry, ...]:
+    """
+    The vector indexes the rows of `records` give, as the module's request names them: one for the record's name and
+    one for each of its aliases, the names Neo4j's schema DDL gave the index where the schema API names it otherwise
+    (see SchemaCommands), as on Neo4j a statement searches the index by the name its DDL gave it. A record that names
+    none is given without a name, which the module finds as `<label>_<property>_vector`. A record the module can't take
+    (not over one property, or without a whole number of dimensions or a similarity it knows) is left out, so the
+    index is refused as one not made, rather than failing every search of the graph.
+    """
+    found: list[VectorIndexEntry] = []
+    for row in rows:
+        item = _document(value_of(row))
+        record = cast(Mapping[str, Any], item) if isinstance(item, Mapping) else None
+        entry = _entry(record) if record is not None else None
+        if record is None or entry is None:
+            logger.debug("A vector index record the compiler can't take is left out: %s", row)
+            continue
+        name = record.get("name")
+        aliases = aliases_in(_document(record.get("details")))
+        names = list(dict.fromkeys([*([str(name)] if name is not None else []), *aliases]))
+        if names:
+            found.extend(dataclasses.replace(entry, name=it) for it in names)
+        else:
+            found.append(entry)
+    return tuple(dict.fromkeys(found))
+
+
+def _entry(item: Mapping[str, Any]) -> VectorIndexEntry | None:
+    """The record's index, unnamed: None where the module couldn't take it."""
+    properties: Any = _document(item.get("properties"))
+    given: Any = _document(item.get("details"))
+    details: Mapping[str, Any] = cast(Mapping[str, Any], given) if isinstance(given, Mapping) else {}
+    label = item.get("label")
+    dimensions = _whole(details.get("dimensions"))
+    similarity = str(details.get("similarity") or "").upper()
+    if not isinstance(label, str) or not isinstance(properties, list):
+        return None
+    listed = cast(list[Any], properties)
+    if len(listed) != 1 or dimensions is None or dimensions < 1:
+        return None
+    if similarity == "COSINE" or similarity == "EUCLIDEAN":
+        return VectorIndexEntry(label, str(listed[0]), dimensions, similarity)
+    return None
+
+
+def _document(value: Any) -> Any:
+    """A JSON value as the store gave it: text read as JSON, anything else as it is."""
+    if isinstance(value, bytes | bytearray):
+        value = value.decode()
+    if isinstance(value, str):
+        try:
+            return json.loads(value)
+        except ValueError:
+            return None
+    return value
+
+
+def _whole(value: Any) -> int | None:
+    """A whole number, as a record's dimensions are written: a number, or its text; None for anything else."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    if isinstance(value, str) and value.strip().isdigit():
+        return int(value)
+    try:
+        number = float(value)  # a Decimal, as Oracle's driver may read a JSON number
+    except (TypeError, ValueError):
+        return None
+    return int(number) if number.is_integer() else None

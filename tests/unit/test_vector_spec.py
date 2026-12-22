@@ -213,6 +213,11 @@ def test_hits_that_score_alike_in_a_run_come_in_any_order_and_no_others_do() -> 
     ):
         with pytest.raises(AssertionError):
             scored(rows, given)
+    # A run is of scores within 1e-6 of its first, not chained: 1.0, 1.0 - 8e-7 and 1.0 - 1.6e-6 make a run of two.
+    chained = [["a", 1.0], ["b", 1.0 - 8e-7], ["c", 1.0 - 1.6e-6]]
+    scored(chained, [["b", 1.0 - 8e-7], ["a", 1.0], ["c", 1.0 - 1.6e-6]])
+    with pytest.raises(AssertionError):
+        scored(chained, [["a", 1.0], ["c", 1.0 - 1.6e-6], ["b", 1.0 - 8e-7]])
     # Two runs of the same score apart are each a run of their own.
     scored([["a", 1.0], ["b", 0.5], ["c", 1.0], ["d", 1.0]], [["a", 1.0], ["b", 0.5], ["d", 1.0], ["c", 1.0]])
     with pytest.raises(AssertionError):

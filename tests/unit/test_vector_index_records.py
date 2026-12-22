@@ -166,6 +166,9 @@ def test_reads_every_record_of_a_vector_index_whether_or_not_its_object_is_there
     statement = records.records(store, "g")
     assert "g_schema" in statement
     assert "VECTOR_INDEX" in statement
+    if store == "ORACLE":
+        # A record of the kind this library wrote before drivine4j's is read too (see recorded_as).
+        assert "'VECTOR_INDEX', 'VECTOR'" in statement
     # The listing's test that the record's object is there: an HNSW index dropped by hand leaves its record searchable.
     assert "to_regclass" not in statement
     assert "user_indexes" not in statement

@@ -16,11 +16,13 @@ from typing import Any
 import pytest
 
 from drivine import (
+    CursorSpecification,
     DrivineError,
     PersistenceManager,
     PersistenceManagerFactory,
     QuerySpecification,
     StatelessGraphObjectManager,
+    transaction,
     vector_index,
 )
 from drivine.backend.oracle.oracle_graph import OracleGraph
@@ -52,17 +54,24 @@ class Graph:
         self.store = store
         self.name = name
         self.registry = registry_on(store, name)
-        self.pm: PersistenceManager = PersistenceManagerFactory(self.registry).get(store, "NON_TRANSACTIONAL")
+        factory = PersistenceManagerFactory(self.registry)
+        self.pm: PersistenceManager = factory.get(store, "NON_TRANSACTIONAL")
+        self.transactional: PersistenceManager = factory.get(store, "TRANSACTIONAL")
         self.gom = StatelessGraphObjectManager(self.pm)
 
     async def cypher(self, statement: str, parameters: dict[str, Any] | None = None) -> list[Any]:
         return await self.pm.query(QuerySpecification[Any](cypher_statement(statement)).bind(parameters))
 
     async def search(
-        self, name: str, k: Any = 2, vector: Any = "[1.0, 0.0, 0.0]", parameters: dict[str, Any] | None = None
+        self,
+        name: str,
+        k: Any = 2,
+        vector: Any = "[1.0, 0.0, 0.0]",
+        parameters: dict[str, Any] | None = None,
+        pm: PersistenceManager | None = None,
     ) -> list[tuple[str, float]]:
-        rows = await self.cypher(SEARCH.format(name=name, k=k, vector=vector), parameters)
-        return [tuple(it.values()) if isinstance(it, dict) else tuple(it) for it in rows]  # pyright: ignore[reportUnknownArgumentType, reportUnknownVariableType]
+        statement = cypher_statement(SEARCH.format(name=name, k=k, vector=vector))
+        return scored(await (pm or self.pm).query(QuerySpecification[Any](statement).bind(parameters)))
 
     async def ddl(self, statement: str) -> None:
         await self.pm.execute(QuerySpecification[Any](cypher_statement(statement)))
@@ -86,6 +95,10 @@ async def graph(store: str) -> AsyncIterator[Graph]:
         yield made
     finally:
         await made.drop()
+
+
+def scored(rows: list[Any]) -> list[tuple[str, float]]:
+    return [tuple(it.values()) if isinstance(it, dict) else tuple(it) for it in rows]  # pyright: ignore[reportUnknownArgumentType, reportUnknownVariableType]
 
 
 def assert_scored(expected: list[tuple[str, float]], actual: list[tuple[str, float]]) -> None:
@@ -124,6 +137,26 @@ async def test_scores_by_euclidean_as_neo4j_and_binds_k_and_the_vector_as_parame
     # The index's table is read as the statement is compiled, so its name is written, not bound.
     with pytest.raises(DrivineError, match="with its index named by a string"):
         await graph.search("$name", parameters={"name": "Place_embedding_vector"})
+
+
+@pytest.mark.rolls_back
+async def test_searches_inside_a_transaction_on_its_connection_and_leaves_the_transaction_open(graph: Graph):
+    await graph.gom.indexes.ensure(vector_index("Chunk", "embedding", 3))
+    async with transaction(rollback=True):
+        await graph.transactional.execute(QuerySpecification[Any](cypher_statement(CHUNKS)))
+        # The catalog is read on the transaction's connection, so the search finds the nodes written in it; and the
+        # transaction goes on after, where on Postgres a read of the catalog that failed would have ended it.
+        assert_scored([("a", 1.0), ("c", 0.8)], await graph.search("'Chunk_embedding_vector'", pm=graph.transactional))
+        assert_scored([("a", 1.0), ("c", 0.8)], await graph.search("'Chunk_embedding_vector'", pm=graph.transactional))
+    assert await graph.search("'Chunk_embedding_vector'") == []
+
+
+async def test_a_cursor_compiles_a_search_knowing_the_graphs_vector_indexes(graph: Graph):
+    await graph.gom.indexes.ensure(vector_index("Chunk", "embedding", 3))
+    await graph.cypher(CHUNKS)
+    statement = SEARCH.format(name="'Chunk_embedding_vector'", k=2, vector="[1.0, 0.0, 0.0]")
+    async with await graph.pm.open_cursor(CursorSpecification[Any](cypher_statement(statement))) as cursor:
+        assert_scored([("a", 1.0), ("c", 0.8)], scored([it async for it in cursor]))
 
 
 async def test_refuses_an_index_the_graph_has_not_made(graph: Graph):

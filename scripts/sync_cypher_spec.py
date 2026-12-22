@@ -3,15 +3,15 @@ Copies a tagged version of the Cypher spec, github.com/liberation-data/drivine-c
 its queries.yaml, writes.yaml, temporal.yaml, refusals.yaml, schema.yaml and host.yaml; since store layout 2, the
 store's own: its DDL and reads (store.yaml), its stamps and schema marker (marker.yaml), the fragments the object
 manager compiles (fragments.yaml), the schema plans (plans.yaml), what each library's schema declarations give the
-planner (declarations.yaml) and vector search (vector.yaml); and README.md, which says what they hold. The same files
-as Drivine for TypeScript's scripts/sync-cypher-spec.sh. The tag is recorded in tests/cypher/VERSION.
+planner (declarations.yaml), vector search (vector.yaml), full-text search (search.yaml, and the corpus its ranking
+writes, search/docs-corpus.json); and README.md, which says what they hold. The tag is recorded in tests/cypher/VERSION.
 
     uv run python scripts/sync_cypher_spec.py v0.3.0
 
 The three Drivine libraries run the same files, so a Cypher statement gives the same rows from each: run this when the
 spec is tagged again, and tests/integration/test_cypher_spec.py, tests/unit/test_cypher_refusals.py,
-tests/unit/test_schema_ddl_spec.py and tests/unit/test_host_spec.py run what it says. scripts/check_cypher_spec.py
-checks the copies are the tag's. drivine4j's scripts/sync-cypher-spec.sh, ported.
+tests/unit/test_schema_ddl_spec.py, tests/unit/test_host_spec.py and tests/integration/test_search_spec.py run what
+it says. scripts/check_cypher_spec.py checks the copies are the tag's. drivine4j's scripts/sync-cypher-spec.sh, ported.
 """
 
 from __future__ import annotations
@@ -39,6 +39,8 @@ FILES = (
     "plans.yaml",
     "declarations.yaml",
     "vector.yaml",
+    "search.yaml",
+    "search/docs-corpus.json",
     "README.md",
     "model/schema.json",
     "model/README.md",

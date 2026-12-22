@@ -33,7 +33,9 @@ def test_the_corpus_is_every_spec_file_but_the_ddl_and_the_hosts():
     # host.yaml holds no Cypher: what the host's functions and row reading do. Since store layout 2, store.yaml,
     # marker.yaml, plans.yaml, declarations.yaml, fragments.yaml and vector.yaml hold the store's own statements, the
     # schema planner's requests, its fragments and vector search, which no statement the bench times compiles to.
+    # search.yaml holds full-text searches, run through Drivine's API: no statement at all.
     store_files = {"store.yaml", "marker.yaml", "plans.yaml", "declarations.yaml", "fragments.yaml", "vector.yaml"}
+    store_files |= {"search.yaml"}
     assert set(compile_bench.CORPUS) == spec_files - {"schema.yaml", "host.yaml"} - store_files
 
 

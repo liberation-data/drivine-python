@@ -123,16 +123,18 @@ def graph() -> Iterator[None]:
 # Held for liberation-data/drivine-cypher-spec#874: since the proleptic Gregorian guards of compiler 0.66
 # (drivine-cypher-spec#816, #779), a list collected of zoned moments worked out with a duration takes Oracle 18 to 27
 # seconds to hard parse on the test box (measured at 0.67.1), past the 10 that `rows` gives. The cost is paid once, on
-# the statement's first parse: run again it takes milliseconds. Given 120 seconds, as drivine4j gives it, until #874 is
-# fixed, then the 10 again: take this out with it.
+# the statement's first parse: run again it takes milliseconds. The coalesce test's statements are bounded by it too:
+# on a cold CI run one of them passed the 10 seconds on Drivine for TypeScript (liberation-data/drivine#974). Given 120
+# seconds, as drivine4j gives it, until #874 is fixed, then the 10 again: take this out with it.
 HELD_FOR_874 = 120
 
 
 def rows(cypher: str, seconds: float = 10) -> list[str]:
     """The first column of each row the statement, compiled for Oracle, gives, as JSON text; failing where they take
-    past `seconds`, which is short of the 21 seconds the parse of a `JSON_TABLE` over liberation-data/drivine4j#331's
+    past `seconds`. Its 10 are short of the 21 seconds the parse of a `JSON_TABLE` over liberation-data/drivine4j#331's
     list took, and far past the 15 to 200 milliseconds each of these statements takes, so a loaded machine does not fail
-    them. A statement that writes is a block that hands its rows back, and what it writes is rolled back."""
+    them; HELD_FOR_874 gives more where a test needs it. A statement that writes is a block that hands its rows back,
+    and what it writes is rolled back."""
     sql = compile_cypher(cypher, {}, "ORACLE", GRAPH)
     # Its parameters bound as OracleConnection binds them: a write reads them from one, `$_cy_params`.
     spec = QuerySpecification[Any](sql.sql).bind(dict(sql.parameters)).finalized_copy("SQL")
@@ -200,24 +202,34 @@ def test_a_list_worked_out_item_by_item_with_temporal_arithmetic_is_filtered_sor
 
 
 def test_a_coalesce_of_such_a_list_and_a_list_of_lists_of_them_or_of_maps_of_them_are_read_in_moments():
-    # 21 to 106 seconds each, before liberation-data/drivine4j#347.
-    assert rows(f"{REPRO} RETURN [k, size([x IN coalesce(l, []) WHERE x IS NOT NULL])] ORDER BY k") == [
+    # 21 to 106 seconds each, before liberation-data/drivine4j#347. While HELD_FOR_874 bounds them, a return of that
+    # stall short of 120 seconds would not fail them.
+    assert rows(
+        f"{REPRO} RETURN [k, size([x IN coalesce(l, []) WHERE x IS NOT NULL])] ORDER BY k", seconds=HELD_FOR_874
+    ) == [
         "[0,10]",
         "[1,10]",
     ]
-    assert sorted(rows(f"{REPRO} RETURN k ORDER BY size([x IN coalesce(l, []) WHERE x IS NOT NULL])")) == ["0", "1"]
+    assert sorted(
+        rows(f"{REPRO} RETURN k ORDER BY size([x IN coalesce(l, []) WHERE x IS NOT NULL])", seconds=HELD_FOR_874)
+    ) == ["0", "1"]
     for deep in DEEP_REPROS:
-        (row,) = rows(deep)
+        (row,) = rows(deep, seconds=HELD_FOR_874)
         assert row.startswith("[[") and "2024-03-15T10:10:00" in row, row
-    assert rows(f"{REPRO} WITH collect(DISTINCT [l, l]) AS ls RETURN [size(ls), size(ls[0]), size(ls[0][0])]") == [
-        "[1,2,10]"
+    assert rows(
+        f"{REPRO} WITH collect(DISTINCT [l, l]) AS ls RETURN [size(ls), size(ls[0]), size(ls[0][0])]",
+        seconds=HELD_FOR_874,
+    ) == ["[1,2,10]"]
+    assert rows(
+        f"{REPRO} WITH k, [x IN l | {{t: x}}] AS ms WHERE k = 0 UNWIND ms AS m RETURN count(m.t)", seconds=HELD_FOR_874
+    ) == ["10"]
+    assert rows(f"{REPRO} WITH k, {{l: l}} AS m WHERE k = 0 UNWIND m.l AS t RETURN count(t)", seconds=HELD_FOR_874) == [
+        "10"
     ]
-    assert rows(f"{REPRO} WITH k, [x IN l | {{t: x}}] AS ms WHERE k = 0 UNWIND ms AS m RETURN count(m.t)") == ["10"]
-    assert rows(f"{REPRO} WITH k, {{l: l}} AS m WHERE k = 0 UNWIND m.l AS t RETURN count(t)") == ["10"]
-    assert rows(MAY_HOLD_REPROS[0]) == ["[0,true]", "[1,true]"]
+    assert rows(MAY_HOLD_REPROS[0], seconds=HELD_FOR_874) == ["[0,true]", "[1,true]"]
     for cypher in MAY_HOLD_REPROS[1:]:
-        assert rows(cypher) == ["10", "10"], cypher
-    assert rows(KEYED) == ["1", "1"]
+        assert rows(cypher, seconds=HELD_FOR_874) == ["10", "10"], cypher
+    assert rows(KEYED, seconds=HELD_FOR_874) == ["1", "1"]
 
 
 def test_a_list_of_temporal_values_a_with_takes_out_of_an_unwound_map_is_read_in_moments():

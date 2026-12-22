@@ -120,7 +120,8 @@ class SqliteSession:
             # SQLite's message, as for a folder that is not there, does not name the file.
             raise DrivineError(f"Could not open the SQLite file '{path}': {error}.") from error
         try:
-            self.connection.set_busy_timeout(int(busy_timeout))
+            self.busy_timeout = int(busy_timeout)
+            self.connection.set_busy_timeout(self.busy_timeout)
             deadline = time.monotonic() + busy_timeout / 1000
             for pragma in ("journal_mode = WAL", "foreign_keys = ON", "synchronous = NORMAL"):
                 while True:
@@ -161,15 +162,16 @@ class SqliteSession:
         """`execute` of a statement that writes, in a transaction of its own where none is open: see `writing`."""
         return self.writing(lambda: self.execute(statement, parameters))
 
-    def writing(self, run: Callable[[], T]) -> T:
+    def writing(self, run: Callable[[], T], *, waiting: bool = True) -> T:
         """
         What `run` gives, in a transaction of its own where none is open, which takes the write lock as it begins: a
         statement that reads, then writes within it, as compiled Cypher's `drivine_cypher` does, would otherwise be
-        turned away at once where another connection wrote after it began to read, without waiting for the lock.
+        turned away at once where another connection wrote after it began to read, without waiting for the lock. Not
+        `waiting`, the transaction takes the lock only where it is free, and is turned away at once where it isn't.
         """
         if self.in_transaction:
             return run()
-        self.begin()
+        self.begin(waiting=waiting)
         try:
             done = run()
             self.commit()
@@ -192,11 +194,18 @@ class SqliteSession:
         triggers have queued a node the table doesn't hold yet, and only then is `catch_up` run, then the search, in one
         transaction, so the search reads what the catch-up wrote. A statement that writes takes the file's write lock
         even where it writes nothing, so a catch-up run before every search would make each search wait on every writer.
+        `behind` is read at a point in time: a node written after it gives 0 is not caught up for this search, as a
+        search that began a moment earlier would not have seen it either.
 
-        Where the catch-up can't write, on a file this connection may only read, or one another connection keeps locked
-        past the busy timeout, it is undone, and `without()`'s statement and values are run in its place: the search
-        planned with no FTS5 table, which reads no part of the index, slower and never stale. Within a transaction the
+        Outside a transaction the catch-up's transaction takes the write lock without waiting for it: where another
+        connection holds it, the search doesn't wait the busy timeout out. The connection's own busy timeout holds for
+        everything else, the search's read included. Within a transaction, which holds the write lock already, the
         catch-up runs under a savepoint, so one turned away leaves the transaction as it was.
+
+        Where the catch-up can't write, as the file is read-only to this connection (SQLITE_READONLY) or locked by
+        another (SQLITE_BUSY, SQLITE_LOCKED, or SQLITE_BUSY_SNAPSHOT), it is undone, and `without()`'s statement and
+        values are run in its place: the search planned with no FTS5 table, which reads no part of the index, slower and
+        never stale. Any other failure is raised.
         """
         if not self._first_value(behind):
             return self.query(statement, parameters)
@@ -204,7 +213,7 @@ class SqliteSession:
             if self.in_transaction:
                 self._caught_up_within(catch_up)
                 return self.query(statement, parameters)
-            return self.writing(lambda: self._caught_up(catch_up, statement, parameters))
+            return self.writing(lambda: self._caught_up(catch_up, statement, parameters), waiting=False)
         except apsw.Error as error:
             if not (isinstance(error, apsw.ReadOnlyError) or locked(error)):
                 raise
@@ -226,8 +235,10 @@ class SqliteSession:
             for it in catch_up:
                 self.execute(it, {}).close()
         except BaseException:
-            self.connection.execute(f"ROLLBACK TO {CATCH_UP_SAVEPOINT}").close()
-            self.connection.execute(f"RELEASE {CATCH_UP_SAVEPOINT}").close()
+            # A failure SQLite rolls the whole transaction back for, as a full disk, leaves no savepoint to roll back.
+            if self.connection.in_transaction:
+                self.connection.execute(f"ROLLBACK TO {CATCH_UP_SAVEPOINT}").close()
+                self.connection.execute(f"RELEASE {CATCH_UP_SAVEPOINT}").close()
             raise
         self.connection.execute(f"RELEASE {CATCH_UP_SAVEPOINT}").close()
 
@@ -246,9 +257,19 @@ class SqliteSession:
         """The next `count` rows at most."""
         return rows(statement, found, list(itertools.islice(found.cursor, count)))
 
-    def begin(self) -> None:
-        """Opens a transaction, the file's write lock taken."""
-        self.connection.execute("BEGIN IMMEDIATE").close()
+    def begin(self, *, waiting: bool = True) -> None:
+        """
+        Opens a transaction, the file's write lock taken: waiting for it up to the busy timeout, or, not `waiting`, only
+        where it is free, the busy timeout restored after.
+        """
+        if waiting:
+            self.connection.execute("BEGIN IMMEDIATE").close()
+        else:
+            self.connection.set_busy_timeout(0)
+            try:
+                self.connection.execute("BEGIN IMMEDIATE").close()
+            finally:
+                self.connection.set_busy_timeout(self.busy_timeout)
         self._started = time.monotonic()
 
     def commit(self) -> None:

@@ -12,6 +12,7 @@ module writes is pinned there, and search.yaml's `writes` run it on a store.
 from __future__ import annotations
 
 import json
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Annotated, Any
@@ -232,23 +233,70 @@ class TestTheSession:
         finally:
             opened.close()
 
-    def test_a_catch_up_on_a_file_another_connection_keeps_locked_is_given_up_for_the_search_without_the_table(
-        self, path: str
+    def test_a_catch_up_on_a_file_another_connection_keeps_locked_is_given_up_at_once_for_the_search_without_the_table(
+        self, path: str, monkeypatch: pytest.MonkeyPatch
     ):
-        session = SqliteSession(path, busy_timeout=50)
+        session = SqliteSession(path, busy_timeout=5_000)
+        timeouts: list[int] = []
+        query = session.query
+
+        def timed(statement: str, parameters: Any) -> Any:
+            timeouts.append(session._first_value("PRAGMA busy_timeout"))  # pyright: ignore[reportPrivateUsage]
+            return query(statement, parameters)
+
+        monkeypatch.setattr(session, "query", timed)
         writer = apsw.Connection(path)
         writer.execute("BEGIN IMMEDIATE").close()
         try:
+            started = time.monotonic()
             found = session.searched(SEARCH, {}, BEHIND, CATCH_UP, replanned)
+            took = time.monotonic() - started
         finally:
             writer.execute("ROLLBACK").close()
             writer.close()
         try:
             assert found == [{"read": "unindexed", "held": 0}]
+            # The catch-up doesn't wait the busy timeout out; the search planned again reads with it.
+            assert took < 1.0
+            assert timeouts == [5_000]
+            assert session._first_value("PRAGMA busy_timeout") == 5_000  # pyright: ignore[reportPrivateUsage]
             assert queued(session) == 1
             assert not session.in_transaction
         finally:
             session.close()
+
+    def test_the_busy_timeout_is_the_connections_own_again_after_a_catch_up_that_writes_and_one_that_fails(
+        self, path: str
+    ):
+        session = SqliteSession(path, busy_timeout=4_000)
+        try:
+            with pytest.raises(apsw.SQLError, match="no such function"):
+                session.searched(SEARCH, {}, BEHIND, ("SELECT drivine_no_such(1)",), replanned)
+            assert session._first_value("PRAGMA busy_timeout") == 4_000  # pyright: ignore[reportPrivateUsage]
+            assert session.searched(SEARCH, {}, BEHIND, CATCH_UP, replanned) == [{"read": "indexed", "held": 1}]
+            assert session._first_value("PRAGMA busy_timeout") == 4_000  # pyright: ignore[reportPrivateUsage]
+        finally:
+            session.close()
+
+    @pytest.mark.parametrize(
+        "error",
+        [apsw.BusyError("database is locked"), apsw.LockedError("database table is locked")],
+        ids=["SQLITE_BUSY", "SQLITE_LOCKED"],
+    )
+    def test_a_catch_up_turned_away_for_a_lock_of_either_kind_is_given_up_for_the_search_without_the_table(
+        self, session: SqliteSession, monkeypatch: pytest.MonkeyPatch, error: apsw.Error
+    ):
+        execute = session.execute
+
+        def refused(statement: str, parameters: Any) -> Any:
+            if statement == CATCH_UP[1]:
+                raise error
+            return execute(statement, parameters)
+
+        monkeypatch.setattr(session, "execute", refused)
+        assert session.searched(SEARCH, {}, BEHIND, CATCH_UP, replanned) == [{"read": "unindexed", "held": 0}]
+        assert queued(session) == 1
+        assert not session.in_transaction
 
     def test_within_a_transaction_a_catch_up_that_fails_is_undone_and_leaves_the_transaction_as_it_was(
         self, session: SqliteSession
@@ -269,6 +317,16 @@ class TestTheSession:
         assert queued(session) == 1
         session.commit()
         assert session.query("SELECT nid, w FROM side", {}) == [{"nid": 7, "w": "written before"}]
+
+    def test_within_a_transaction_a_catch_up_that_fails_as_sqlite_rolls_the_transaction_back_is_raised_as_itself(
+        self, session: SqliteSession
+    ):
+        session.begin()
+        # As SQLite rolls a transaction back on a full disk: no savepoint is left to roll back to.
+        with pytest.raises(apsw.SQLError, match="no such function: drivine_no_such"):
+            session.searched(SEARCH, {}, BEHIND, ("ROLLBACK", "SELECT drivine_no_such(1)"), replanned)
+        session.rollback()
+        assert not session.in_transaction
 
     def test_within_a_transaction_a_catch_up_is_run_under_a_savepoint_and_the_search_reads_what_it_wrote(
         self, session: SqliteSession

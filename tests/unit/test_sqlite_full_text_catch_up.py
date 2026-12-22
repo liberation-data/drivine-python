@@ -481,6 +481,17 @@ class TestTheSession:
         assert not session.in_transaction
         assert queued(session) == 1
 
+    def test_a_fallback_that_fails_in_the_new_transaction_rolls_it_back_and_leaves_the_session_usable(
+        self, session: SqliteSession, monkeypatch: pytest.MonkeyPatch
+    ):
+        self.ended_by_sqlite(session, monkeypatch)
+        with pytest.raises(DrivineError, match="the fallback failed"):
+            session.searched(SEARCH, {}, BEHIND, CATCH_UP, lambda: ("SELECT drivine_fail('the fallback failed')", {}))
+        monkeypatch.undo()
+        assert not session.connection.in_transaction
+        assert not session.in_transaction
+        assert session.searched(SEARCH, {}, BEHIND, CATCH_UP, replanned) == [{"read": "indexed", "held": 1}]
+
     def test_a_callers_transaction_sqlite_ended_as_the_catch_up_couldnt_write_is_raised_not_hidden(
         self, session: SqliteSession, monkeypatch: pytest.MonkeyPatch
     ):

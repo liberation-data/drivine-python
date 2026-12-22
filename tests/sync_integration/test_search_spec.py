@@ -209,9 +209,7 @@ def test_search_spec(runner: Runner, case: Case) -> None:
     _run(runner, case)
 
 
-def test_a_case_searches_only_the_indexes_it_makes_not_one_another_test_left_on_its_label(
-    runner: Runner, request: pytest.FixtureRequest
-) -> None:
+def test_a_case_searches_only_the_indexes_it_makes_not_one_another_test_left_on_its_label(runner: Runner) -> None:
     """
     A full-text index of another shape on a label search.yaml searches, left by another test, is gone once a case is
     ready. The file's own indexes are dropped first: on FalkorDB, whose full-text index covers a whole label, one a case
@@ -219,11 +217,9 @@ def test_a_case_searches_only_the_indexes_it_makes_not_one_another_test_left_on_
     """
     if not runner.store.indexed:
         pytest.skip(f"{runner.store.name} makes no full-text index")
-    if runner.store.name == "memgraph":
-        # Dropping the index on `It's \label` writes its name unquoted on Memgraph, which refuses it.
-        request.applymarker(pytest.mark.xfail(reason="liberation-data/drivine-python#654", strict=True))
-        # Made here, so that the drop below meets it though no case made it first: a drop of none is nothing.
-        runner.gom.indexes.ensure(full_text_index("It's \\label", ("body",)))
+    # Made here, so that the drop below always meets an index whose name needs quoting, though no case made it first: a
+    # drop of none is nothing. Memgraph once dropped it by its name unquoted, which it refuses (drivine-python#654).
+    runner.gom.indexes.ensure(full_text_index("It's \\label", ("body",)))
     several = [it for it in SPEC.indexes if len(it.properties) > 1]
     assert several, "search.yaml has no index over several properties"
     labels = {it.label for it in SPEC.indexes}
@@ -235,7 +231,11 @@ def test_a_case_searches_only_the_indexes_it_makes_not_one_another_test_left_on_
     assert left <= runner.held_full_texts(labels), f"{runner.store.name} doesn't hold the indexes left"
     runner.ready(SPEC.indexes, graph="RETURN 1")
     held = runner.held_full_texts(labels)
-    assert held == {(it.label, it.properties) for it in SPEC.indexes}, f"{runner.store.name} holds {held}"
+    # Memgraph makes an index over several properties over the whole label (its text index over several indexes only
+    # the first), which lists no properties.
+    whole_label = runner.store.name == "memgraph"
+    made = {(it.label, () if whole_label and len(it.properties) > 1 else it.properties) for it in SPEC.indexes}
+    assert held == made, f"{runner.store.name} holds {held}"
 
 
 def test_the_store_ranks_the_corpus_as_closely_to_neo4j_as_its_bar_says(runner: Runner) -> None:

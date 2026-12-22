@@ -1,8 +1,8 @@
 """
 The search spec's runner (tests/cypher/search_spec.py), with no store: a held step must still fail, by an assertion or
 as the store fails, and the runner's own crash is not taken for it; a hold must name a case, steps and stores the file
-has, and HELD hold just what `today` says; a key, store or bar the runner doesn't know fails at once; `ids` is a set and
-`ranked` an order; and the ranking's measure and bars. drivine4j's SearchSpecTest, ported.
+has, and HELD with NOT_HELD be just what `today` says; a key, store or bar the runner doesn't know fails at once; `ids`
+is a set and `ranked` an order; and the ranking's measure and bars. drivine4j's SearchSpecTest, ported.
 """
 
 from __future__ import annotations
@@ -18,6 +18,7 @@ from tests.cypher import search_spec
 from tests.cypher.cypher_spec import read
 from tests.cypher.search_spec import (
     HELD,
+    NOT_HELD,
     STORES,
     Agreement,
     Bar,
@@ -118,6 +119,7 @@ def test_a_hold_naming_a_step_a_case_or_a_store_the_file_has_not_fails_at_once()
 
 def test_the_holds_here_name_cases_steps_and_stores_the_spec_has() -> None:
     check_holds(SPEC)
+    check_holds(SPEC, NOT_HELD)
 
 
 def step_entries(**entries: Any) -> dict[str, Any]:
@@ -186,6 +188,7 @@ def held(case: Case, index: int, stores: Sequence[str], issue: str) -> list[tupl
 
 
 def test_held_holds_each_step_on_each_store_its_today_names_for_the_same_issue_and_no_other() -> None:
+    """HELD, with the steps drivine-python passes (NOT_HELD), is every step `today` names, store by store."""
     cases = {it.name: it for it in SPEC.cases}
     entries = {it["name"]: it for it in read("search.yaml")["cases"]}
     today = [
@@ -197,7 +200,7 @@ def test_held_holds_each_step_on_each_store_its_today_names_for_the_same_issue_a
     ]
     holds = [
         it
-        for name, case_holds in HELD.items()
+        for name, case_holds in (*HELD.items(), *NOT_HELD.items())
         for hold in case_holds
         for step in hold.steps or range(1, len(cases[name].steps) + 1)
         for it in held(cases[name], step - 1, hold.on, hold.issue)

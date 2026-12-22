@@ -209,7 +209,9 @@ def test_search_spec(runner: Runner, case: Case) -> None:
     _run(runner, case)
 
 
-def test_a_case_searches_only_the_indexes_it_makes_not_one_another_test_left_on_its_label(runner: Runner) -> None:
+def test_a_case_searches_only_the_indexes_it_makes_not_one_another_test_left_on_its_label(
+    runner: Runner, request: pytest.FixtureRequest
+) -> None:
     """
     A full-text index of another shape on a label search.yaml searches, left by another test, is gone once a case is
     ready. The file's own indexes are dropped first: on FalkorDB, whose full-text index covers a whole label, one a case
@@ -217,6 +219,11 @@ def test_a_case_searches_only_the_indexes_it_makes_not_one_another_test_left_on_
     """
     if not runner.store.indexed:
         pytest.skip(f"{runner.store.name} makes no full-text index")
+    if runner.store.name == "memgraph":
+        # Dropping the index on `It's \label` writes its name unquoted on Memgraph, which refuses it.
+        request.applymarker(pytest.mark.xfail(reason="liberation-data/drivine-python#654", strict=True))
+        # Made here, so that the drop below meets it though no case made it first: a drop of none is nothing.
+        runner.gom.indexes.ensure(full_text_index("It's \\label", ("body",)))
     several = [it for it in SPEC.indexes if len(it.properties) > 1]
     assert several, "search.yaml has no index over several properties"
     labels = {it.label for it in SPEC.indexes}

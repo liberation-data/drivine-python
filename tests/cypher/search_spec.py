@@ -2,7 +2,8 @@
 The Cypher spec's search.yaml, in tests/cypher: the nodes a full-text search (`load_matching`) finds on each store, and
 how closely each store ranks a corpus's nodes as Neo4j's full-text index does. The three Drivine libraries run the same
 file; README.md there describes it ("Full-text search"). A step's `today` and `note`, and a bar's `target`, `measured`
-and `note`, are not read: what `today` records is held here, in HELD. drivine4j's SearchSpec, ported.
+and `note`, are not read: what `today` records is held here, in HELD, or listed in NOT_HELD where drivine-python passes
+it. drivine4j's SearchSpec, ported.
 """
 
 from __future__ import annotations
@@ -266,16 +267,26 @@ HELD: dict[str, list[Hold]] = {
         Hold(_MEMGRAPH, ("memgraph",), (1, 2, 3, 4)),
         Hold("liberation-data/drivine4j#761", ("sql", "falkordb"), (2, 3, 4)),
     ],
-    # Memgraph indexes only the first property of a text index over several when another text index was made before
-    # it, as search.yaml's Doc index is (memgraph/memgraph#5353, liberation-data/drivine4j#762).
-    "Several properties": [Hold(_MEMGRAPH, ("memgraph",), (1, 2, 3))],
     "Escapes": [Hold("liberation-data/drivine4j#765", ("sql", "memgraph", "falkordb"), (6,))],
     "No word to look for": [Hold(_GRAPH_ENGINES, ("neo4j", "memgraph"))],
     "An empty query": [Hold(_GRAPH_ENGINES, ("neo4j", "memgraph"))],
 }
 """
-The steps search.yaml's `today` says a store fails, by case, as drivine4j's SearchSpec.HELD holds them: the steps (from
-1), the stores or groups they are held on, and the issue that makes them pass. The runner doesn't read `today`.
+The steps search.yaml's `today` says a store fails, by case, as drivine4j's SearchSpec.HELD holds them, but for those in
+NOT_HELD: the steps (from 1), the stores or groups they are held on, and the issue that makes them pass. The runner
+doesn't read `today`.
+"""
+
+NOT_HELD: dict[str, list[Hold]] = {
+    # Memgraph indexes only the first property of a text index over several when another text index was made before
+    # it, as search.yaml's Doc index is (memgraph/memgraph#5353, liberation-data/drivine4j#762), so drivine4j holds
+    # these. drivine-python makes a full-text index over several properties on Memgraph over the whole label (see
+    # schema_grammar's Memgraph `create_full_text`), which indexes every property, and passes them.
+    "Several properties": [Hold(_MEMGRAPH, ("memgraph",), (1, 2, 3))],
+}
+"""
+The steps search.yaml's `today` says a store fails that drivine-python passes, and why: they are checked as any other
+step is. With HELD, they are every step `today` names.
 """
 
 

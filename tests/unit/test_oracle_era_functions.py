@@ -161,10 +161,13 @@ async def test_another_failure_of_the_era_check_is_the_statements_to_report(now)
 
 
 WRITE = (
-    "CREATE (n:CyWrite {day: date('-0044-03-15') + duration('P1D')}) WITH n, [null] AS a, [1] AS b "
-    "RETURN [coalesce(a = b, 'null'), toString(n.day)]"
+    "MATCH (n:CyWrite) WITH n, [null] AS a, [1] AS b CREATE (m:CyWrite {day: n.day + duration('P1D')}) "
+    "RETURN [coalesce(a = b, 'null'), toString(m.day)]"
 )
-"""A statement that writes, calling both nulls_equal and the era functions."""
+"""
+A statement that writes, calling both nulls_equal and the era functions: of a stored date, as a literal date's
+arithmetic is worked out as the statement compiles, and calls neither.
+"""
 
 
 @pytest.mark.parametrize(
@@ -181,9 +184,10 @@ async def test_a_statement_is_compiled_again_to_call_only_the_functions_the_sess
     await connection(session, g).query(QuerySpecification[Any](cypher_statement(WRITE)))
     (written,) = session.statements
     assert (f"{g}_nulls_equal(" in written) == (nulls_equal == "found"), written
-    assert (f"{g}_era(" in written and f"{g}_era_date(" in written) == (era == "found"), written
     assert ("_era" in written) == (era == "found"), written
-    assert len(session.checks) == 3
+    # The write may refuse a row, so the store's function of failure is asked of too.
+    assert len(session.checks) == 4
+    assert f"{g}_fail(NULL)" in session.checks[-1]
     # As compiled with what the session may call, its parameters bound as OracleConnection binds them.
     sql, _ = cypher_compiled(
         QuerySpecification[Any](cypher_statement(WRITE)).finalized_copy("SQL"),
@@ -191,6 +195,8 @@ async def test_a_statement_is_compiled_again_to_call_only_the_functions_the_sess
         g,
         nulls_equal_stored=nulls_equal == "found",
         era_stored=era == "found",
+        # This session's probe of <graph>_fail runs without an error: the store has it.
+        fail_stored=True,
     )
     assert written == OracleSpecCompiler(sql).compile().statement
 
@@ -263,7 +269,7 @@ async def test_a_compiled_statement_that_finds_the_lists_text_function_missing_s
     with pytest.raises(DrivineError, match=missing) as failed:
         await connection(Dropped(g), g).query(QuerySpecification[Any](cypher_statement(read)))
     assert isinstance(failed.value.__cause__, oracledb.DatabaseError)
-    with pytest.raises(DrivineError, match="store-layout/18"):
+    with pytest.raises(DrivineError, match="store-layout/19"):
         await connection(Dropped(g), g).open_cursor(CursorSpecification[Any](cypher_statement(read)))
     with pytest.raises(oracledb.DatabaseError):
         await connection(Dropped(g), g).query(QuerySpecification[Any](f"SELECT {g}_list_text(v) FROM t"))
@@ -296,12 +302,12 @@ class SyncDropped(Dropped):
 def test_the_sync_api_says_to_ensure_the_graph_where_a_compiled_statement_finds_the_lists_text_function_missing(now):
     g = a_graph()
     read = "MATCH (n) RETURN toString(n.l)"
-    with pytest.raises(DrivineError, match="store-layout/18") as failed:
+    with pytest.raises(DrivineError, match="store-layout/19") as failed:
         SyncOracleConnection(SyncDropped(g), None, "s", g, "db|me").query(
             QuerySpecification[Any](cypher_statement(read))
         )
     assert isinstance(failed.value.__cause__, oracledb.DatabaseError)
-    with pytest.raises(DrivineError, match="store-layout/18"):
+    with pytest.raises(DrivineError, match="store-layout/19"):
         SyncOracleConnection(SyncDropped(g), None, "s", g, "db|me").open_cursor(
             CursorSpecification[Any](cypher_statement(read))
         )

@@ -140,11 +140,10 @@ people = await pm.query(spec.bind({"city": "Sydney"}))
   mode …) give the floats Neo4j gives, but where Neo4j gives NaN or an infinity (`log(0)`, `sqrt(-1)`, `exp(1000)`) the
   statement fails: JSON holds neither. A float is written as Java writes a double, by `toString` and added to a text:
   `1.0E7`, `1.2E-4`.
-- On Postgres, compiled Cypher works float arithmetic, `sum()` and `avg()` out in exact decimal (`numeric`), not as
-  doubles, so it is more accurate: `0.1 + 0.2` is `0.3`, where Neo4j gives `0.30000000000000004`. A result
-  differs from a graph engine's only around its 16th significant digit, and still comes back as a float. It shows only
-  where a result is compared for exact equality with one worked out in doubles, which is fragile with floats anyway. A
-  float's text carries no trailing zeros: `toString(4.0 / 2)` is `"2.0"`.
+- On Postgres, compiled Cypher works float arithmetic, `sum()` and `avg()` out in doubles, as Neo4j works them
+  ([drivine-cypher-spec#793](https://github.com/liberation-data/drivine-cypher-spec/issues/793)): `0.1 + 0.2` is
+  `0.30000000000000004`, and an integer's arithmetic stays exact. A float's text carries no trailing zeros:
+  `toString(4.0 / 2)` is `"2.0"`.
 - On Postgres, text is compared and sorted by its code points, as Cypher does (`B, a, b`), not by the database's
   collation: in the `C` collation, whose byte order is code point order in a UTF-8 database, as `initdb` and Postgres's
   images make one. In a list the statement makes, such as `ORDER BY [n.last, n.first]`, a text is ordered by its code

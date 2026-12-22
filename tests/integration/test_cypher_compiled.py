@@ -3203,13 +3203,17 @@ async def test_an_aggregate_of_floats_gives_a_float_whole_or_not_and_a_sum_of_in
         if given != kinds(value):
             differing.append(f"{statement} {parameters}: {given}, not {kinds(value)}")
     assert differing == []
-    # Not compiled to SQL yet, so they give no integer for a float.
+    # A percentile gives a float for floats, and the integer it picks for integers, on each store.
     for statement, value in [
         ("UNWIND [2.0, 3.0] AS x RETURN percentileDisc(x, 0.5)", 2.0),
         ("UNWIND [1.0, 3.0] AS x RETURN percentileCont(x, 0.5)", 2.0),
+        ("UNWIND [1, 3] AS x RETURN percentileDisc(x, 0.5)", 1),
+    ]:
+        assert kinds((await cypher_pm.query(spec(statement)))[0]) == kinds(value), statement
+    # Not compiled to SQL yet, so they give no integer for a float.
+    for statement, value in [
         ("UNWIND [1.0, 3.0] AS x RETURN stDevP(x)", 1.0),
         ("UNWIND [1.0, 3.0] AS x RETURN stDev(x)", 1.4142135623730951),
-        ("UNWIND [1, 3] AS x RETURN percentileDisc(x, 0.5)", 1),
     ]:
         if cypher_pm.type is DatabaseType.NEO4J:
             assert kinds((await cypher_pm.query(spec(statement)))[0]) == kinds(value), statement
@@ -3358,8 +3362,8 @@ async def test_a_sum_of_a_text_the_statement_makes_and_a_text_or_a_float_gives_t
 
 
 async def test_a_quotient_of_floats_is_written_without_the_zeros_its_scale_leaves(cypher_pm: PersistenceManager):
-    # The spec's float arithmetic steps skip Postgres, which works a float out in exact decimal (drivine4j#188): these
-    # it gives as a double does.
+    # A quotient of floats is written as a double is, on each store: Postgres works it out in doubles too
+    # (drivine-cypher-spec#793).
     assert await cypher_pm.query(
         spec("RETURN [4.0 / 2, 7 / 2.0, 10.0 / 4, toString(4.0 / 2), toString(10.0 / 4), toString(7 / 2.0)]")
     ) == [[2.0, 3.5, 2.5, "2.0", "2.5", "3.5"]]

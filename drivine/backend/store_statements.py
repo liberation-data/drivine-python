@@ -65,6 +65,21 @@ class MarkerStatements:
 
 
 @dataclass(frozen=True)
+class PostgresSession:
+    """
+    On Postgres, the session the module's compiled statements are planned for (drivine-cypher-spec#697): JIT off, as the
+    planned cost of the compiler's SQL, its untaken branches counted, passes any threshold, and JIT then compiles
+    statements that gain nothing from it. A library opens each connection of its own with `options`, before any of the
+    user's own, and runs `statements` on a connection the application hands it.
+    """
+
+    options: str
+    """The startup options, `-c jit_above_cost=-1`."""
+    statements: list[str]
+    """The same settings as statements, for a connection opened elsewhere."""
+
+
+@dataclass(frozen=True)
 class StoreStatements:
     """The store's own statements, by store and graph: see the module."""
 
@@ -88,6 +103,8 @@ class StoreStatements:
     and sort text by its code points, as Cypher does, whatever `NLS_COMP` and `NLS_SORT` the database or a logon gave
     it (drivine-cypher-spec#372). None on the other stores, and from a module older than 0.51.0.
     """
+    postgres_session: PostgresSession | None
+    """On Postgres, the session the module's statements are planned for (see PostgresSession); None elsewhere."""
     labelled: str | None
     """
     On Oracle, the query that lists the graph's labelled indexes, a JSON row of `kind`, `label` and `properties` each:
@@ -96,6 +113,12 @@ class StoreStatements:
     """
     stamp: StampStatements
     marker: MarkerStatements
+
+
+def _postgres_session(given: Any) -> PostgresSession:
+    """The module's Postgres `session`, `{options, statements}`."""
+    session = cast("dict[str, Any]", given)
+    return PostgresSession(options=session["options"], statements=list(session["statements"]))
 
 
 _asked: dict[tuple[str, str | None], StoreStatements] = {}
@@ -110,6 +133,8 @@ def store_statements(store: ModuleStore, graph: str | None = None) -> StoreState
         given = _answer(store, graph, {})
         stamp: dict[str, Any] = given["stamp"]
         marker: dict[str, Any] = given["marker"]
+        # Oracle's statements, or Postgres's options and statements (drivine-cypher-spec#697).
+        session: Any = given.get("session")
         found = StoreStatements(
             engine=given["engine"],
             layout=given["layout"],
@@ -118,7 +143,8 @@ def store_statements(store: ModuleStore, graph: str | None = None) -> StoreState
             functions=given.get("functions"),
             versions=given.get("versions"),
             stored_functions=given.get("storedFunctions"),
-            session=given.get("session"),
+            session=cast("list[str]", session) if isinstance(session, list) else None,
+            postgres_session=_postgres_session(session) if isinstance(session, dict) else None,
             labelled=given.get("labelled"),
             stamp=StampStatements(
                 prepare=stamp["prepare"],

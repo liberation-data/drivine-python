@@ -4,96 +4,96 @@
   "cpu": "AMD EPYC 7763 64-Core Processor",
   "runs": 5,
   "import": {
-    "min": 214.614,
-    "median": 219.438,
-    "mean": 248.509,
-    "p99": 514.81,
-    "max": 514.81
+    "min": 214.987,
+    "median": 217.987,
+    "mean": 247.344,
+    "p99": 509.934,
+    "max": 509.934
   },
   "import_against": {
     "tree": "../main-tree",
-    "min": 215.808,
-    "median": 219.691,
-    "mean": 260.882,
-    "p99": 615.97,
-    "max": 615.97
+    "min": 214.41,
+    "median": 217.907,
+    "mean": 256.017,
+    "p99": 601.59,
+    "max": 601.59
   },
   "first_compile": {
     "POSTGRES": {
-      "min": 52.513,
-      "median": 54.247,
-      "mean": 54.431,
-      "p99": 57.811,
-      "max": 57.811
+      "min": 52.908,
+      "median": 53.423,
+      "mean": 54.197,
+      "p99": 58.071,
+      "max": 58.071
     },
     "SQLITE": {
-      "min": 39.223,
-      "median": 39.827,
-      "mean": 40.289,
-      "p99": 42.611,
-      "max": 42.611
+      "min": 38.972,
+      "median": 39.731,
+      "mean": 39.456,
+      "p99": 39.768,
+      "max": 39.768
     },
     "ORACLE": {
-      "min": 39.993,
-      "median": 41.6,
-      "mean": 41.273,
-      "p99": 41.832,
-      "max": 41.832
+      "min": 40.118,
+      "median": 40.623,
+      "mean": 40.551,
+      "p99": 40.905,
+      "max": 40.905
     }
   },
   "warm": {
     "POSTGRES": {
-      "statements": 8201,
-      "refused": 2818,
+      "statements": 9017,
+      "refused": 2937,
       "uncached": {
         "min": 0.054,
-        "median": 0.612,
-        "mean": 1.08,
-        "p99": 8.236,
-        "max": 179.42
+        "median": 0.667,
+        "mean": 1.267,
+        "p99": 13.806,
+        "max": 203.115
       },
       "cached": {
         "min": 0.054,
-        "median": 0.591,
-        "mean": 1.001,
-        "p99": 6.747,
-        "max": 158.944
+        "median": 0.643,
+        "mean": 1.173,
+        "p99": 12.559,
+        "max": 202.946
       }
     },
     "SQLITE": {
-      "statements": 8221,
-      "refused": 2813,
+      "statements": 9059,
+      "refused": 2930,
       "uncached": {
-        "min": 0.056,
-        "median": 0.609,
-        "mean": 1.205,
-        "p99": 14.397,
-        "max": 256.909
+        "min": 0.057,
+        "median": 0.645,
+        "mean": 1.27,
+        "p99": 16.224,
+        "max": 259.949
       },
       "cached": {
-        "min": 0.056,
-        "median": 0.589,
-        "mean": 1.127,
-        "p99": 13.61,
-        "max": 258.814
+        "min": 0.058,
+        "median": 0.627,
+        "mean": 1.201,
+        "p99": 15.441,
+        "max": 266.539
       }
     },
     "ORACLE": {
-      "statements": 8225,
-      "refused": 2836,
+      "statements": 9078,
+      "refused": 2968,
       "uncached": {
-        "min": 0.069,
-        "median": 0.806,
-        "mean": 2.198,
-        "p99": 24.206,
-        "max": 343.156
+        "min": 0.07,
+        "median": 0.88,
+        "mean": 2.373,
+        "p99": 27.351,
+        "max": 361.119
       },
       "cached": {
         "min": 0.068,
-        "median": 0.784,
-        "mean": 2.085,
-        "p99": 23.878,
-        "max": 333.889
+        "median": 0.857,
+        "mean": 2.219,
+        "p99": 26.489,
+        "max": 364.002
       }
     }
   }

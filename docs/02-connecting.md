@@ -221,6 +221,19 @@ statements at the same rows with `invalid input syntax for type integer: "<messa
 ([drivine-cypher-spec#400](https://github.com/liberation-data/drivine-cypher-spec/issues/400)). Postgres is a graph store
 like the others, so a schema catalog that names no database applies to it too, and makes its indexes at startup.
 
+Postgres JIT-compiles no statement of Drivine's (`jit_above_cost` at -1;
+[drivine-cypher-spec#697](https://github.com/liberation-data/drivine-cypher-spec/issues/697),
+[#841](https://github.com/liberation-data/drivine-cypher-spec/issues/841)). At Postgres's default, 100,000, it compiled
+the compiled statements over tens of thousands of rows for no gain, about 17 ms a call, and no threshold is safe, as a
+compiled statement's planned cost says little of its work. A pool of Drivine's opens each connection with
+`-c jit_above_cost=-1` as a startup option, before the `options` you give a `PostgresConnectionProvider` (`PGOPTIONS`
+where you give none, as libpq reads it), so a setting of your own wins: `options="-c jit_above_cost=500"`. PgBouncer
+refuses a connection whose startup carries options (`unsupported startup parameter`): on the first refusal Drivine says
+so, once, and from then on connects with your own options alone, and runs no `SET` in their place, which behind a
+pooler in transaction mode would reach other clients' statements. There, set the threshold on the database:
+`ALTER ROLE <user> SET jit_above_cost = -1`. `options` in PgBouncer's `ignore_startup_parameters` stops the refusal, but
+PgBouncer then drops the options, JIT's and your own alike.
+
 **How a graph is stored.** drivine4j's store, byte for byte, so the JVM, Node and Python read and write one graph:
 `<graph>_node (nid, labels, props, stamp, words)` and `<graph>_edge (eid, src, dst, type, props)`, with `labels` and
 `props` as `jsonb` and a GIN index over the labels, so a node carries any number of them; `<graph>_schema`, the indexes

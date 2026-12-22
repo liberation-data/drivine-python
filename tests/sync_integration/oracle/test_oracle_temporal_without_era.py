@@ -22,10 +22,10 @@ from drivine.sync import (
     QuerySpecification,
     cypher_statement,
 )
-from tests.cypher.cypher_spec import Case
+from tests.cypher.cypher_spec import Case, skipped_for
 from tests.sync_integration.oracle.oracle_seed import ON_ORACLE
 from tests.sync_integration.oracle.test_oracle_nulls_equal import dropping
-from tests.sync_integration.test_cypher_spec import TEMPORAL
+from tests.sync_integration.test_cypher_spec import TEMPORAL, check
 from tests.sync_integration.test_cypher_spec import run as run_case
 
 pytestmark = ON_ORACLE
@@ -87,10 +87,39 @@ store, of a kind the statement doesn't know, fails by name, as drivine4j holds i
 PROBED_STEPS = {"A nanosecond past the microsecond": 16}
 """A case that works it out in one step alone, counted from 1: that step is held, and the case's others run (#418)."""
 
+HELD_STEPS = {
+    "A duration multiplied or divided by a number, as Neo4j works it out": (17, 20, 21, 22, 23, 24, 25, 27, 30, 31, 33),
+}
+"""
+The steps of a case, counted from 1, that scale a duration read from the store: without the era functions the store's
+temporal arithmetic function is left invalid, and each is refused by name (#418), as drivine4j holds the same steps
+without the era functions (liberation-data/drivine4j#1004). Each is run and must fail so, so a hold is taken out once
+the module works them out inline; the case's other steps are checked as usual, those of a duration worked out in the
+statement (5, past 2^53 seconds, scaled by a float; 8, divided by a parameter of 0.0) among them.
+"""
+
+
+def run_holding(pm: PersistenceManager, case: Case, held: tuple[int, ...]) -> None:
+    """Each step of the case in turn: one of `held` must fail by name, as HELD_STEPS says; the rest are checked."""
+    for index, step in enumerate(case.steps):
+        if not step.runs_on("oracle"):
+            continue
+        skipped = skipped_for("temporal.yaml", case, index, "oracle")
+        if skipped is not None:
+            pytest.skip(f"{case.name}, step {index + 1}, is skipped on oracle for liberation-data/{skipped}")
+        if index + 1 not in held:
+            check(pm, case, index, "oracle")
+            continue
+        with pytest.raises(Exception, match="drivine4j#418"):  # noqa: PT011 - the store's failure, by its message
+            check(pm, case, index, "oracle")
+
 
 @pytest.mark.parametrize("case", CASES, ids=[it.name for it in CASES])
 def test_temporal_without_era(without_era: PersistenceManager, case: Case):
     clear(without_era)
+    if (steps := HELD_STEPS.get(case.name)) is not None:
+        run_holding(without_era, case, steps)
+        return
     if (held := PROBED_STEPS.get(case.name)) is not None:
         others = [step for number, step in enumerate(case.steps, 1) if number != held]
         run_case(without_era, "temporal.yaml", dataclasses.replace(case, steps=others))

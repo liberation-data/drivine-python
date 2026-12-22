@@ -108,10 +108,10 @@ def run_holding(pm: PersistenceManager, case: Case, held: tuple[int, ...]) -> No
         if skipped is not None:
             pytest.skip(f"{case.name}, step {index + 1}, is skipped on oracle for liberation-data/{skipped}")
         if index + 1 not in held:
-            check(pm, case, index, "oracle")
+            check(pm, case, index, "oracle", "temporal.yaml")
             continue
         with pytest.raises(Exception, match="drivine4j#418"):  # noqa: PT011 - the store's failure, by its message
-            check(pm, case, index, "oracle")
+            check(pm, case, index, "oracle", "temporal.yaml")
 
 
 @pytest.mark.parametrize("case", CASES, ids=[it.name for it in CASES])

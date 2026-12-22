@@ -16,6 +16,7 @@ from drivine.backend.cypher import quote_name
 from drivine.query.statement import cypher_statement
 from tests.cypher.cypher_spec import (
     HELD_FAILURES,
+    SCORED,
     Case,
     check_rows,
     expanded,
@@ -87,10 +88,10 @@ async def run(pm: PersistenceManager, file: str, case: Case) -> None:
             pytest.skip(f"{case.name}, step {index + 1}, is skipped on {store} for liberation-data/{skipped}")
         issue = held_for(file, case, index, store)
         if issue is None:
-            await check(pm, case, index, store)
+            await check(pm, case, index, store, file)
             continue
         try:
-            await check(pm, case, index, store)
+            await check(pm, case, index, store, file)
         except HELD_FAILURES:
             # Held, as liberation-data/drivine-python#<issue> has it.
             continue
@@ -98,8 +99,11 @@ async def run(pm: PersistenceManager, file: str, case: Case) -> None:
             pytest.fail(held_passes(file, case, index, store, issue))
 
 
-async def check(pm: PersistenceManager, case: Case, index: int, store: str) -> None:
-    """The step at `index` of the case run on the store: its rows checked, or its failure."""
+async def check(pm: PersistenceManager, case: Case, index: int, store: str, file: str) -> None:
+    """
+    The step at `index` of the case of the spec file run on the store: its rows checked, as the file's are compared
+    (see `check_rows`), or its failure.
+    """
     step = case.steps[index]
     where = f"{case.name}, step {index + 1}, on {store}: {step.cypher.strip()}"
     parameters = expanded(step.parameters)
@@ -108,7 +112,7 @@ async def check(pm: PersistenceManager, case: Case, index: int, store: str) -> N
             await query(pm, step.cypher, parameters)
         assert failure_matches(step, failed.value), f"{where}\nexpected: {step.error}\nactual:   {failed.value}"
         return
-    check_rows(step, await query(pm, step.cypher, parameters), where)
+    check_rows(step, await query(pm, step.cypher, parameters), where, scored=file in SCORED)
 
 
 @pytest.mark.parametrize("case", QUERIES.cases, ids=[it.name for it in QUERIES.cases])

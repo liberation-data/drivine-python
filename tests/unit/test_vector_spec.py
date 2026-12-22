@@ -1,0 +1,174 @@
+"""
+The vector spec's runner (tests/cypher/vector_spec.py, and cypher_spec's scored rows), with no store: HELD with NOT_HELD
+is just what vector.yaml's `today` says, a hold names a case, steps and stores the file has, a key or a store the runner
+doesn't know fails at once, each index is made under its name, and rows are compared as a scored file's are: each float
+within 1e-6, and a run of hits that score alike in any order, but no other.
+"""
+
+from __future__ import annotations
+
+import copy
+import re
+from collections.abc import Sequence
+from typing import Any
+
+import pytest
+
+from drivine.schema.schema_ddl import translate
+from drivine.schema.schema_ddl_result import Create
+from drivine.schema.schema_item import SchemaItem
+from tests.cypher.cypher_spec import HELD, SCORED, Case, Hold, Step, check_rows, read
+from tests.cypher.vector_spec import FILE, NOT_HELD, STORES, VectorIndex, check_holds, load, named, of
+
+SPEC = load()
+
+
+def held(case: Case, index: int, stores: Sequence[str], issue: str) -> list[tuple[str, int, str, str]]:
+    """Each store of `stores` the step at `index` runs on, by case and step, and the issue, as `owner/repo#n`."""
+    found = re.search(r"[\w-]+/[\w-]+#\d+", issue)
+    return [
+        (case.name, index + 1, store, found.group() if found else issue)
+        for store in sorted(STORES)
+        if named(stores, store) and case.steps[index].runs_on(store)
+    ]
+
+
+def test_held_holds_each_step_on_each_store_its_today_names_for_the_same_issue_and_no_other() -> None:
+    """HELD, with the steps drivine-python passes (NOT_HELD), is every step `today` names, store by store."""
+    cases = {it.name: it for it in SPEC.cases}
+    entries = {it["name"]: it for it in read(FILE)["cases"]}
+    today = [
+        it
+        for name, case in cases.items()
+        for index, step in enumerate(entries[name]["steps"])
+        for each in step.get("today") or ()
+        for it in held(case, index, each["stores"], each.get("issue") or "unfiled")
+    ]
+    holds = [
+        it
+        for name, case_holds in (*HELD[FILE].items(), *NOT_HELD.items())
+        for hold in case_holds
+        for step in hold.steps or range(1, len(cases[name].steps) + 1)
+        for it in held(cases[name], step - 1, hold.on, f"liberation-data/{hold.repository}#{hold.issue}")
+    ]
+    assert today, "vector.yaml's today names no step"
+    assert sorted(today) == sorted(holds)
+
+
+def test_the_holds_here_name_cases_steps_and_stores_the_spec_has() -> None:
+    check_holds(SPEC)
+    check_holds(SPEC, NOT_HELD)
+
+
+def test_a_hold_naming_a_step_a_case_or_a_store_the_file_has_not_fails_at_once() -> None:
+    name = SPEC.cases[0].name
+    steps = len(SPEC.cases[0].steps)
+    with pytest.raises(ValueError, match=rf"has no step \[{steps + 1}\] to hold"):
+        check_holds(SPEC, {name: [Hold(1, ("sql",), (steps + 1,))]})
+    with pytest.raises(ValueError, match='no case "another case" to hold'):
+        check_holds(SPEC, {"another case": [Hold(1, ("sql",))]})
+    with pytest.raises(ValueError, match=r"\['memgraph'\]"):
+        check_holds(SPEC, {name: [Hold(1, ("memgraph",))]})
+
+
+def content(**changes: Any) -> dict[str, Any]:
+    """vector.yaml's content, its first step of its first case with `changes`."""
+    made = copy.deepcopy(read(FILE))
+    made["cases"][0]["steps"][0].update(changes)
+    return made
+
+
+def test_the_file_is_read_and_a_key_or_a_store_the_runner_doesnt_know_fails_at_once() -> None:
+    assert of(content()) == SPEC
+    with pytest.raises(ValueError, match="unordered"):
+        of(content(unordered=True))
+    with pytest.raises(ValueError, match="falkordb"):
+        of(content(only=["falkordb"]))
+    with pytest.raises(ValueError, match="graph"):
+        of(content(**{"except": ["graph"]}))
+    with pytest.raises(ValueError, match="neptune"):
+        of(content(today=[{"stores": ["neptune"], "issue": "#1"}]))
+    with pytest.raises(ValueError, match="score"):
+        of(content(today=[{"stores": ["sql"], "score": 1.0}]))
+    entries = copy.deepcopy(read(FILE))
+    entries["indexes"][0]["options"]["hnswM"] = 16
+    with pytest.raises(ValueError, match="hnswM"):
+        of(entries)
+
+
+def test_each_index_is_made_under_its_name_as_the_schema_ddl_reads_it() -> None:
+    assert [(it.name, it.label, it.similarity) for it in SPEC.indexes] == [
+        ("chunk_cos", "Chunk", "COSINE"),
+        ("place_l2", "Place", "EUCLIDEAN"),
+    ]
+    for index in SPEC.indexes:
+        made = translate(index.ddl())
+        assert isinstance(made, Create) and made.if_not_exists, made
+        assert made.alias == index.name
+        assert (made.spec.label, made.spec.properties) == (index.label, (index.property,))
+        assert (getattr(made.spec, "dimensions", None), getattr(made.spec, "similarity", None)) == (
+            index.dimensions,
+            index.similarity,
+        )
+
+
+def test_an_index_listed_is_the_files_only_under_its_name_and_of_its_shape() -> None:
+    index = VectorIndex("Chunk", "embedding", "chunk_cos", 3, "COSINE")
+    assert index.held_as(SchemaItem("Chunk", ("embedding",), "chunk_cos", 3, "COSINE"))
+    # A SQL store names it as the schema API does, and keeps the DDL's name as an alias.
+    assert index.held_as(
+        SchemaItem("Chunk", ("embedding",), "Chunk_embedding_vector", 3, "COSINE", aliases=("chunk_cos",))
+    )
+    assert not index.held_as(SchemaItem("Chunk", ("embedding",), "Chunk_embedding_vector", 3, "COSINE"))
+    assert not index.held_as(SchemaItem("Chunk", ("embedding",), "chunk_cos", 4, "COSINE"))
+    assert not index.held_as(SchemaItem("Chunk", ("embedding",), "chunk_cos", 3, "EUCLIDEAN"))
+    assert not index.held_as(SchemaItem("Other", ("embedding",), "chunk_cos", 3, "COSINE"))
+
+
+def scored(rows: list[Any], given: list[Any]) -> None:
+    check_rows(Step("RETURN 1", rows=rows), given, "", scored=True)
+
+
+def test_vector_yamls_rows_are_scored() -> None:
+    assert FILE in SCORED
+
+
+def test_a_float_is_compared_within_1e_6_where_scored_and_exactly_where_not() -> None:
+    rows = [["c", 0.800000011920929]]
+    scored(rows, [["c", 0.8]])
+    scored([0.03846153989434242], [1 / 26])
+    with pytest.raises(AssertionError):
+        scored(rows, [["c", 0.80001]])
+    with pytest.raises(AssertionError):
+        check_rows(Step("RETURN 1", rows=rows), [["c", 0.8]], "")
+    # The kinds still count: an integer is not a float, nor null a number.
+    with pytest.raises(AssertionError):
+        scored([["doc-en", 2, 1.0]], [["doc-en", 2.0, 1.0]])
+    with pytest.raises(AssertionError):
+        scored([["f", None]], [["f", 0.0]])
+    scored([[[0.6, 0.8, 0.0], "c", 1.0]], [[[0.6000000001, 0.8, 0.0], "c", 1.0]])
+
+
+def test_hits_that_score_alike_in_a_run_come_in_any_order_and_no_others_do() -> None:
+    rows = [["a", 1.0], ["d", 1.0], ["c", 0.800000011920929], ["b", 0.5], ["g", 0.0]]
+    scored(rows, [["d", 1.0], ["a", 1.0], ["c", 0.8], ["b", 0.5], ["g", 0.0]])
+    # Alike within 1e-6, as Neo4j's float32 scores and a SQL store's doubles are.
+    scored([["a", 0.633630633354187], ["d", 0.633630633354187]], [["d", 0.6336306], ["a", 0.63363063]])
+    for given in (
+        [["a", 1.0], ["c", 0.8], ["d", 1.0], ["b", 0.5], ["g", 0.0]],
+        [["a", 1.0], ["d", 1.0], ["b", 0.5], ["c", 0.8], ["g", 0.0]],
+        [["a", 1.0], ["a", 1.0], ["c", 0.8], ["b", 0.5], ["g", 0.0]],
+        [["a", 1.0], ["d", 1.0], ["c", 0.8], ["b", 0.5]],
+    ):
+        with pytest.raises(AssertionError):
+            scored(rows, given)
+    # Two runs of the same score apart are each a run of their own.
+    scored([["a", 1.0], ["b", 0.5], ["c", 1.0], ["d", 1.0]], [["a", 1.0], ["b", 0.5], ["d", 1.0], ["c", 1.0]])
+    with pytest.raises(AssertionError):
+        scored([["a", 1.0], ["b", 0.5], ["c", 1.0]], [["c", 1.0], ["b", 0.5], ["a", 1.0]])
+    # The last column alone is the score: rows alike in another column keep their order.
+    with pytest.raises(AssertionError):
+        scored([["doc-en", 1.0, "x"], ["doc-fr", 1.0, "y"]], [["doc-fr", 1.0, "y"], ["doc-en", 1.0, "x"]])
+    # Unscored, as in queries.yaml, the order counts.
+    with pytest.raises(AssertionError):
+        check_rows(Step("RETURN 1", rows=[["a", 1.0], ["d", 1.0]]), [["d", 1.0], ["a", 1.0]], "")

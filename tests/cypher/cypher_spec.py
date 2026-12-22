@@ -8,10 +8,10 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 import yaml
@@ -71,6 +71,11 @@ class Step:
     """Each list in the rows is compared in any order: not the rows, which `unordered` is for."""
     key_order: bool = False
     """Each map in the rows has its keys in the order expected."""
+    today: list[Any] | None = None
+    """
+    What a store gives today where it differs, and the issue, as in search.yaml: not read. A library holds such a step
+    in its own HELD, where it is run and must still fail.
+    """
 
     def runs_on(self, store: str) -> bool:
         def named(names: list[str]) -> bool:
@@ -109,10 +114,9 @@ def read(file: str) -> Any:
     return yaml.load((SPEC / file).read_text(encoding="utf-8"), Loader=_Loader)  # noqa: S506
 
 
-def load(file: str) -> CypherSpec:
-    """The spec file of that name, in tests/cypher."""
-    content = read(file)
-    cases = [
+def cases_of(content: Any) -> list[Case]:
+    """The cases of a spec file's content, as `read` gives it."""
+    return [
         Case(
             it["name"],
             [Step(**{_KEYS.get(key, key): value for key, value in step.items()}) for step in it["steps"]],
@@ -120,7 +124,12 @@ def load(file: str) -> CypherSpec:
         )
         for it in content.get("cases", [])
     ]
-    return CypherSpec(cases, content.get("label"), content.get("graph"))
+
+
+def load(file: str) -> CypherSpec:
+    """The spec file of that name, in tests/cypher."""
+    content = read(file)
+    return CypherSpec(cases_of(content), content.get("label"), content.get("graph"))
 
 
 def expanded(value: Any) -> Any:
@@ -227,6 +236,21 @@ HELD: dict[str, dict[str, list[Hold]]] = {
         # runs, so it is skipped on Oracle, as drivine4j skips it (liberation-data/drivine4j#838, #839).
         "collect skips nulls": [Hold(838, ("oracle",), repository="drivine4j", skip=True)],
     },
+    # The SQL stores' compiler reads no SEARCH yet, and refuses vector.similarity.cosine() and
+    # vector.similarity.euclidean() as functions it doesn't compile: each step of them that gives rows is held there,
+    # as vector.yaml's `today` says (liberation-data/drivine-cypher-spec#160). tests/unit/test_vector_spec.py checks
+    # that these, with tests/cypher/vector_spec.NOT_HELD, are just what `today` names.
+    "vector.yaml": {
+        "One neighbour": [Hold(160, ("sql",), steps=(2,), repository="drivine-cypher-spec")],
+        "Parameters": [Hold(160, ("sql",), steps=(2,), repository="drivine-cypher-spec")],
+        "A filter after the k nearest": [Hold(160, ("sql",), steps=(4, 5), repository="drivine-cypher-spec")],
+        "SEARCH": [Hold(160, ("sql",), repository="drivine-cypher-spec")],
+        "From each SEARCH hit, a traversal": [Hold(160, ("sql",), repository="drivine-cypher-spec")],
+        "In a CALL subquery": [Hold(160, ("sql",), steps=(2,), repository="drivine-cypher-spec")],
+        "A vector from each row": [Hold(160, ("sql",), steps=(3,), repository="drivine-cypher-spec")],
+        "vector.similarity over nodes": [Hold(160, ("sql",), steps=(1, 2, 3), repository="drivine-cypher-spec")],
+        "vector.similarity of two lists": [Hold(160, ("sql",), steps=_steps(1, 8), repository="drivine-cypher-spec")],
+    },
 }
 """
 The steps of a spec tag past what drivine-python runs that a port here has yet to make pass, by file and case. Each is
@@ -280,10 +304,100 @@ def held_passes(file: str, case: Case, index: int, store: str, issue: str) -> st
     )
 
 
-def check_rows(step: Step, rows: list[Any], where: str) -> None:
-    """That the rows are those the step expects, compared as it says."""
+SCORED = frozenset({"vector.yaml"})
+"""
+The files whose rows carry scores, compared as `check_rows` compares them when `scored`: each float within
+SCORE_TOLERANCE, and the rows of a run that score alike in any order.
+"""
+
+SCORE_TOLERANCE = 1e-6
+"""How near a float must be to the one a scored file names: Neo4j's scores are float32s, so 0.8 comes back
+0.800000011920929."""
+
+
+def check_rows(step: Step, rows: list[Any], where: str, scored: bool = False) -> None:
+    """
+    That the rows are those the step expects, compared as it says. Where `scored` (a file of SCORED), each float is
+    compared within SCORE_TOLERANCE, and a run of consecutive rows whose last column, the score, is the same number
+    within it is compared in any order, as if sorted by the rest of the row: Neo4j's own order of hits that score alike
+    is not stable, so a search for 10 gave `a` then `d`, and one for 2 gave `d` then `a` (vector.yaml).
+    """
     if step.rows is None:
         return
     expected = canonical(expanded(step.rows), step, step.unordered)
     actual = canonical(rows, step, step.unordered)
-    assert actual == expected, f"{where}\nexpected: {step.rows}\nactual:   {rows}"
+    if not scored:
+        assert actual == expected, f"{where}\nexpected: {step.rows}\nactual:   {rows}"
+        return
+    if isinstance(expected, list) and isinstance(actual, list):
+        expected_rows, actual_rows = cast(list[Any], expected), cast(list[Any], actual)
+        if len(expected_rows) == len(actual_rows):
+            runs = _score_runs(expected_rows)
+            expected, actual = _ties_sorted(expected_rows, runs), _ties_sorted(actual_rows, runs)
+    assert _close(actual, expected), f"{where}\nexpected: {step.rows}\nactual:   {rows}"
+
+
+def _score(row: Any) -> float | None:
+    """The score of a canonical row, its last column, where that is a number: a row of one column is that column."""
+    last: Any = row
+    if isinstance(row, list):
+        columns = cast(list[Any], row)
+        last = columns[-1] if columns else None
+    elif isinstance(row, dict):
+        values = list(cast(dict[str, Any], row).values())
+        last = values[-1] if values else None
+    if isinstance(last, tuple) and len(cast(tuple[Any, ...], last)) == 2:
+        kind, value = cast(tuple[Any, Any], last)
+        if kind in ("int", "float") and isinstance(value, (int, float)):
+            return float(value)
+    return None
+
+
+def _score_runs(rows: list[Any]) -> list[tuple[int, int]]:
+    """Each run, from and to, of two or more consecutive rows whose score is the same within SCORE_TOLERANCE."""
+    runs: list[tuple[int, int]] = []
+    start = 0
+    for index in range(1, len(rows) + 1):
+        first = _score(rows[start])
+        score = _score(rows[index]) if index < len(rows) else None
+        if first is not None and score is not None and abs(first - score) <= SCORE_TOLERANCE:
+            continue
+        if index - start > 1:
+            runs.append((start, index))
+        start = index
+    return runs
+
+
+def _ties_sorted(rows: list[Any], runs: list[tuple[int, int]]) -> list[Any]:
+    """The rows with each run sorted by the rest of each row than its score, so that their order within it doesn't
+    count."""
+
+    def rest(row: Any) -> str:
+        return _sort_key(cast(list[Any], row)[:-1] if isinstance(row, list) else row)
+
+    rows = list(rows)
+    for start, end in runs:
+        rows[start:end] = sorted(rows[start:end], key=rest)
+    return rows
+
+
+def _close(actual: Any, expected: Any) -> bool:
+    """Whether two canonical values are the same, each float within SCORE_TOLERANCE of the other."""
+    kind: type[Any] = type(actual)  # pyright: ignore[reportUnknownVariableType]
+    if kind is not type(expected):
+        return False
+    if kind is tuple and actual[:1] == expected[:1] == ("float",):
+        found, wanted = actual[1], expected[1]
+        if isinstance(found, float) and isinstance(wanted, float):
+            return found == wanted or abs(found - wanted) <= SCORE_TOLERANCE
+    if kind is dict:
+        found_map: dict[str, Any] = actual
+        wanted_map: dict[str, Any] = expected
+        return found_map.keys() == wanted_map.keys() and all(_close(found_map[it], wanted_map[it]) for it in wanted_map)
+    if kind in (list, tuple):
+        found_items: Sequence[Any] = actual
+        wanted_items: Sequence[Any] = expected
+        return len(found_items) == len(wanted_items) and all(
+            _close(a, e) for a, e in zip(found_items, wanted_items, strict=True)
+        )
+    return actual == expected

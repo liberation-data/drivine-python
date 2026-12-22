@@ -38,8 +38,8 @@ class SqliteConnection(Connection):
     begins, so one writer works at a time. Rows are dicts of their columns, as on Postgres; a statement that opens with
     `/* drivine:json */` has its text values read as JSON. A Cypher statement is compiled to SQL over the graph's tables
     (see shared_compiler), and gives a row as a graph engine gives it: its one item, or a list of its items. A
-    full-text search that reads its index's FTS5 table catches the table up first, by `query` (see
-    SqliteSession.searched); `open_cursor` refuses one.
+    full-text search that reads its index's FTS5 table catches the table up first, by `query`, its check, catch-up and
+    read in one snapshot (see SqliteSession.searched); `open_cursor` refuses one.
 
     Each call on the file blocks, so it runs on the session's own thread and the event loop goes on meanwhile (see
     concurrency.blocking); the sync API runs it there too, as that thread has the stack SQLite's functions want (see

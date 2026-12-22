@@ -359,9 +359,13 @@ database in memory or in a temporary file. There is no migration: make a new fil
   label's nodes. A vector index is recorded and nothing is made for it: `load_nearest` measures every node of the
   label. A full-text index is an FTS5 table of the label's nodes' words, which the node table's triggers queue each
   node written for, so a tool other than Drivine may write the file too; `load_matching` catches the table up before
-  it reads it, and scores by BM25, as Postgres does. Where the catch-up can't write, on a connection that may only read
-  or a file another connection keeps locked, the search reads every node of the label instead, slower and never stale,
-  without waiting for the lock. An index made by an earlier version is a record alone, and its search reads every node
+  it reads it, and scores by BM25, as Postgres does. The check of whether the table is behind, its catch-up and the
+  search read one snapshot of the file, in a transaction of the search's own or a savepoint in yours, so a write
+  another connection makes meanwhile is found by the next search, never half read by this one. Where the catch-up
+  can't write, on a connection that may only read, a file another connection keeps locked, or one written since the
+  search's snapshot began, the search reads every node of the label instead, in the same snapshot, slower and never
+  stale, without waiting for the lock; your transaction goes on. After a bulk load, ensure the index or run one search
+  before serving: the first search catches the table up with every node written since, at about 37 µs a node. An index made by an earlier version is a record alone, and its search reads every node
   of the label until it is made again: ensuring it keeps it, saying so once in a warning, and the index manager's
   `recreate` or SchemaManager's `recreate_all` makes its FTS5 table.
 - `matches` takes a regular expression in Java's dialect, as on drivine4j, matched against the whole value: a

@@ -424,9 +424,10 @@ class SearchPlan:
     On SQLite, where the statement reads the index's FTS5 table, `behind` and `catch_up` say how to bring the table up
     to date with the nodes first (liberation-data/drivine-cypher-spec#834): the node table's triggers, SQL alone so that
     a plain `sqlite3` still writes the store, only queue the nodes written. `behind` is a read that gives 1 where the
-    queue holds a node; only then are `catch_up`'s statements run, before the statement, in the search's transaction, as
-    a statement that writes takes SQLite's write lock even where it writes nothing (see SqliteSession.searched). Both
-    are absent where the statement reads no FTS5 table.
+    queue holds a node; only then are `catch_up`'s statements run, before the statement, as a statement that writes
+    takes SQLite's write lock even where it writes nothing. All three read one snapshot, in a transaction or savepoint
+    of the search's own begun before `behind` (see SqliteSession.searched). Both are absent where the statement reads
+    no FTS5 table.
     """
 
     statement: str

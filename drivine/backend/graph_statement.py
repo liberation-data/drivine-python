@@ -26,10 +26,10 @@ class FullTextCatchUp:
     """
     How a SQLite full-text search that reads its index's FTS5 table brings the table up to date first, as the shared
     module plans it (liberation-data/drivine-cypher-spec#834, SearchPlan): the connection runs `behind`, a read, and
-    only where it gives 1 runs `statements`, then the search, in the search's transaction. Where they can't run, on a
-    file the connection can't write or one another connection keeps locked, it runs `without()` in its place: the same
-    search planned with no FTS5 table, which reads no part of the index, slower and never stale (see
-    SqliteSession.searched).
+    only where it gives 1 runs `statements`, then the search, all three in one snapshot of the file. Where `statements`
+    can't write, on a file the connection can't write, one another connection keeps locked, or one written since the
+    snapshot began, it runs `without()` in their place, in the same snapshot: the same search planned with no FTS5
+    table, which reads no part of the index, slower and never stale (see SqliteSession.searched).
     """
 
     behind: str

@@ -2,8 +2,10 @@
 A SQLite full-text index is an FTS5 table of its label's nodes' words, which the node table's triggers, SQL alone, only
 queue a node's words for: a search that reads it catches it up first, as the shared module's plan says
 (liberation-data/drivine-cypher-spec#834). The plan's `behind` is read first, a plain read; only where it gives 1 are
-its `catchUp` statements run, then the search, in the search's transaction; and where the catch-up can't write, on a
-file the connection may only read or one another keeps locked, the search planned with no FTS5 table runs in its place.
+its `catchUp` statements run, then the search, all three in one snapshot: a transaction of the search's own, begun
+deferred before `behind`, or a savepoint of its own in a caller's. Where the catch-up can't write, on a file the
+connection may only read, one another keeps locked, or one another wrote after the snapshot began, the search planned
+with no FTS5 table runs in its place, in the same snapshot.
 
 These run the host side over tables of their own, so they pass with a module before #834 as with one after: what the
 module writes is pinned there, and search.yaml's `writes` run it on a store.
@@ -210,7 +212,15 @@ class TestTheSession:
         session.connection.exec_trace = lambda _cursor, sql, _bindings: statements.append(sql.strip()) or True
         found = session.searched(SEARCH, {}, BEHIND, CATCH_UP, replanned)
         session.connection.exec_trace = None
-        assert statements == [BEHIND, "BEGIN IMMEDIATE", *CATCH_UP, SEARCH, "COMMIT"]
+        assert statements == [
+            "BEGIN DEFERRED",
+            BEHIND,
+            f"SAVEPOINT {sqlite_session.CATCH_UP_SAVEPOINT}",
+            *CATCH_UP,
+            f"RELEASE {sqlite_session.CATCH_UP_SAVEPOINT}",
+            SEARCH,
+            "COMMIT",
+        ]
         assert found == [{"read": "indexed", "held": 1}]
         assert queued(session) == 0
         assert not session.in_transaction
@@ -340,6 +350,103 @@ class TestTheSession:
         # Rolled back with the transaction it ran in.
         assert queued(session) == 1
 
+    def test_a_write_that_changes_nothing_between_the_check_and_the_search_never_drops_an_unchanged_node(
+        self, path: str, session: SqliteSession, monkeypatch: pytest.MonkeyPatch
+    ):
+        # As the node table's triggers do: a write to a node of the label takes it out of the side table and queues it,
+        # though it changes none of the node's text.
+        setup = apsw.Connection(path)
+        for statement in (
+            "DELETE FROM side_q",
+            "INSERT INTO side (nid, w) VALUES (1, 'kiwi')",
+            "CREATE TABLE node (nid INTEGER PRIMARY KEY, extra TEXT)",
+            "INSERT INTO node (nid) VALUES (1)",
+            "CREATE TRIGGER node_u AFTER UPDATE ON node BEGIN DELETE FROM side WHERE nid = old.nid; "
+            "INSERT OR IGNORE INTO side_q (nid) VALUES (old.nid); END",
+        ):
+            setup.execute(statement).close()
+        first_value = session._first_value  # pyright: ignore[reportPrivateUsage]
+
+        def checked_then_written(statement: str) -> Any:
+            found = first_value(statement)
+            if statement == BEHIND:
+                # Another connection's write lands after the check gave 0, before the search reads.
+                setup.execute("UPDATE node SET extra = 'x' WHERE nid = 1").close()
+            return found
+
+        monkeypatch.setattr(session, "_first_value", checked_then_written)
+        try:
+            found = session.searched("SELECT nid FROM side", {}, BEHIND, CATCH_UP, replanned)
+        finally:
+            setup.close()
+        # Read in the check's snapshot, the node the write never changed is found; the next search catches it up.
+        assert found == [{"nid": 1}]
+        assert not session.in_transaction
+        monkeypatch.undo()
+        assert session.searched("SELECT nid FROM side", {}, BEHIND, CATCH_UP, replanned) == [{"nid": 1}]
+        assert queued(session) == 0
+
+    def test_a_catch_up_turned_away_as_another_connection_wrote_after_the_check_falls_back_in_the_same_snapshot(
+        self, path: str, session: SqliteSession, monkeypatch: pytest.MonkeyPatch
+    ):
+        writer = apsw.Connection(path)
+        first_value = session._first_value  # pyright: ignore[reportPrivateUsage]
+        failures: list[apsw.Error] = []
+
+        def checked_then_written(statement: str) -> Any:
+            found = first_value(statement)
+            if statement == BEHIND:
+                # Committed after the check read: the snapshot it began is no longer the file's latest.
+                writer.execute("INSERT INTO side (nid, w) VALUES (9, 'written after')").close()
+            return found
+
+        execute = session.execute
+
+        def kept(statement: str, parameters: Any) -> Any:
+            try:
+                return execute(statement, parameters)
+            except apsw.Error as error:
+                failures.append(error)
+                raise
+
+        monkeypatch.setattr(session, "_first_value", checked_then_written)
+        monkeypatch.setattr(session, "execute", kept)
+        try:
+            found = session.searched(SEARCH, {}, BEHIND, CATCH_UP, replanned)
+        finally:
+            writer.close()
+        # SQLITE_BUSY_SNAPSHOT, at once; the search without the table reads the snapshot the check read.
+        assert [type(it) for it in failures] == [apsw.BusyError]
+        assert found == [{"read": "unindexed", "held": 0}]
+        assert not session.in_transaction
+        assert queued(session) == 1
+        assert session.query("SELECT COUNT(*) AS n FROM side", {}) == [{"n": 1}]
+
+    def test_a_callers_transaction_goes_on_after_a_search_falls_back_within_it(
+        self, session: SqliteSession, monkeypatch: pytest.MonkeyPatch
+    ):
+        execute = session.execute
+
+        def locked_out(statement: str, parameters: Any) -> Any:
+            if statement == CATCH_UP[1]:
+                raise apsw.LockedError("database table is locked")
+            return execute(statement, parameters)
+
+        session.begin()
+        session.execute("INSERT INTO side (nid, w) VALUES (7, 'before')", {}).close()
+        monkeypatch.setattr(session, "execute", locked_out)
+        assert session.searched(SEARCH, {}, BEHIND, CATCH_UP, replanned) == [{"read": "unindexed", "held": 1}]
+        monkeypatch.undo()
+        assert session.in_transaction
+        # The search's savepoints are ended, and what the caller wrote, before and after, commits.
+        for savepoint in (sqlite_session.SEARCH_SAVEPOINT, sqlite_session.CATCH_UP_SAVEPOINT):
+            with pytest.raises(apsw.SQLError, match="no such savepoint"):
+                session.execute(f"RELEASE {savepoint}", {}).close()
+        session.execute("INSERT INTO side (nid, w) VALUES (8, 'after')", {}).close()
+        session.commit()
+        assert session.query("SELECT nid FROM side ORDER BY nid", {}) == [{"nid": 7}, {"nid": 8}]
+        assert queued(session) == 1
+
     def test_a_catch_up_that_fails_otherwise_is_raised_not_given_up(self, session: SqliteSession):
         with pytest.raises(apsw.SQLError, match="no such function: drivine_no_such"):
             session.searched(SEARCH, {}, BEHIND, ("SELECT drivine_no_such(1)",), replanned)
@@ -429,6 +536,15 @@ class TestTheHost:
         # is made, loudly (the module's Bm25.countsByIndex). Drivine refuses an older SQLite than 3.53.2 as it opens.
         assert sqlite_session.MINIMUM_VERSION >= (3, 43, 0)
         assert "ENABLE_FTS5" in apsw.compile_options
+
+    def test_drivine_fail_is_registered_as_not_deterministic_so_sqlite_never_works_it_out_before_a_row_needs_it(
+        self, session: SqliteSession
+    ):
+        # An FTS5 search fails by drivine_fail('…') of constant text where the label's figures are gone: a
+        # deterministic function of constant arguments SQLite may work out once, as the statement starts, failing
+        # every search (the module's README, "Full-text search").
+        [flags] = session.query("SELECT flags FROM pragma_function_list WHERE name = 'drivine_fail' AND narg = 1", {})
+        assert flags["flags"] & apsw.SQLITE_DETERMINISTIC == 0
 
     def test_the_modules_extension_gives_a_texts_words_as_an_fts5_table_holds_them_from_host_version_10(self):
         connection = apsw.Connection(":memory:")

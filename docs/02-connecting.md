@@ -362,7 +362,8 @@ database in memory or in a temporary file. There is no migration: make a new fil
   it reads it, and scores by BM25, as Postgres does. Where the catch-up can't write, on a connection that may only read
   or a file another connection keeps locked, the search reads every node of the label instead, slower and never stale,
   without waiting for the lock. An index made by an earlier version is a record alone, and its search reads every node
-  of the label.
+  of the label until it is made again: ensuring it keeps it, saying so once in a warning, and the index manager's
+  `recreate` or SchemaManager's `recreate_all` makes its FTS5 table.
 - `matches` takes a regular expression in Java's dialect, as on drivine4j, matched against the whole value: a
   `REGEXP`, the shared module's, reads it as Java does, and refuses what it can't read so, such as a look-behind.
 

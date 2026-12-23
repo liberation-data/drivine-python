@@ -43,6 +43,11 @@ class Neo4jConnectionProvider(ConnectionProvider):
 
     @property
     def driver(self) -> AsyncDriver:
+        # Read first without the lock, which only making it needs: every connection asks, and the driver, once made, is
+        # read whole (a single attribute's read is atomic). Asked again under the lock, if another thread made it.
+        driver = self._driver
+        if driver is not None:
+            return driver
         with self._making_driver:
             if self._driver is None:
                 self._driver = AsyncGraphDatabase.driver(self.uri, auth=self._auth, **self.config)  # pyright: ignore[reportUnknownMemberType]

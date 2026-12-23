@@ -10,12 +10,14 @@ import time
 from collections.abc import Callable
 from typing import Any
 
+import falkordb
 import oracledb
 import psycopg_pool
 import pytest
 
 from drivine.connection.database_type import DatabaseType
 from drivine.sync.connection.connection_provider import ConnectionProvider
+from drivine.sync.connection.falkordb.falkordb_connection_provider import FalkorDbConnectionProvider
 from drivine.sync.connection.neo4j import neo4j_connection_provider
 from drivine.sync.connection.neo4j.neo4j_connection_provider import Neo4jConnectionProvider
 from drivine.sync.connection.oracle.oracle_connection_provider import OracleConnectionProvider
@@ -61,6 +63,17 @@ def at_once(get: Callable[[], object]) -> list[object]:
     return got
 
 
+def answers_while_locked(get: Callable[[], object], lock: Any) -> object:
+    """What `get` gives while another thread holds `lock`: a provider already connected takes no lock to give it."""
+    got: list[object] = []
+    with lock:
+        asking = threading.Thread(target=lambda: got.append(get()), daemon=True)
+        asking.start()
+        asking.join(timeout=5)
+    assert got, "the provider waited for the lock to give what it had already made"
+    return got[0]
+
+
 @pytest.fixture
 def made() -> Made:
     return Made()
@@ -95,8 +108,28 @@ def test_threads_that_connect_at_once_share_one_pool_which_end_closes(
     got = at_once(get)
     assert len(made.made) == 1
     assert got == made.made * THREADS
+    lock = getattr(provider, "_making_driver", None) or provider._making_pool  # pyright: ignore[reportAttributeAccessIssue]
+    assert answers_while_locked(get, lock) is made.made[0]
     provider.end()
     assert made.closed == made.made
     # Ended, the provider makes a new one when next asked, and only one.
     assert at_once(get) == [made.made[1]] * THREADS
     assert len(made.made) == 2
+
+
+def test_threads_that_connect_at_once_to_falkordb_share_one_client_which_end_closes(
+    made: Made, monkeypatch: pytest.MonkeyPatch
+):
+    # FalkorDB's client asks the server what it is as it's made, so each thread makes one outside the lock: all are
+    # given the first one set, which end closes, and the others are dropped.
+    monkeypatch.setattr(falkordb, "FalkorDB", made.make)
+    provider = FalkorDbConnectionProvider("falkor", "drivine", "localhost", 6379)
+    got = at_once(lambda: provider.client)
+    assert len({id(it) for it in got}) == 1
+    assert got[0] in made.made
+    assert answers_while_locked(lambda: provider.client, provider._making_client) is got[0]
+    provider.end()
+    assert made.closed == [got[0]]
+    again = at_once(lambda: provider.client)
+    assert len({id(it) for it in again}) == 1
+    assert again[0] is not got[0]

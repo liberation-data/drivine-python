@@ -14,6 +14,10 @@ ROOT = Path(__file__).resolve().parents[2]
 
 TESTS = """
 import asyncio
+import threading
+import time
+
+import oracledb
 
 from drivine.connection.oracle.oracle_connection_provider import OracleConnectionProvider
 from drivine.sync.connection.oracle.oracle_connection_provider import (
@@ -47,6 +51,31 @@ def test_leaves_its_async_provider_open():
         OracleConnectionProvider("left_open_async", DSN)._pool_of()
 
     asyncio.run(run())
+
+
+def test_leaves_a_pool_its_threads_share_open():
+    making = oracledb.create_pool
+
+    def slowly(*args, **kwargs):
+        time.sleep(0.05)
+        return making(*args, **kwargs)
+
+    oracledb.create_pool = slowly
+    try:
+        provider = SyncOracleConnectionProvider("shared", DSN)
+        started = threading.Barrier(8)
+
+        def connect():
+            started.wait()
+            provider._pool_of()
+
+        threads = [threading.Thread(target=connect) for _ in range(8)]
+        for it in threads:
+            it.start()
+        for it in threads:
+            it.join()
+    finally:
+        oracledb.create_pool = making
 """
 
 
@@ -87,3 +116,9 @@ def test_a_run_whose_tests_end_their_providers_passes(tmp_path: Path):
     ran = run(tmp_path, "test_ends_its_provider", "test_ends_its_async_provider")
     assert ran.returncode == 0, ran.stdout + ran.stderr
     assert "left open" not in ran.stdout
+
+
+def test_a_pool_that_threads_share_is_counted_once(tmp_path: Path):
+    ran = run(tmp_path, "test_leaves_a_pool_its_threads_share_open")
+    assert ran.returncode == 1, ran.stdout + ran.stderr
+    assert "1 Oracle pool(s) left open" in ran.stdout, ran.stdout

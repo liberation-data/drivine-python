@@ -53,7 +53,8 @@ def tracking(cls: type, sync: bool) -> None:
     def noted(self: Any) -> Any:
         before = self._pool
         pool = pool_of(self)
-        if pool is not before:
+        # `before` is read outside the provider's lock, so threads that connect at once each see the pool as new.
+        if pool is not before and not any(opened.pool is pool for opened in OPENED):
             OPENED.append(OpenedPool(pool, self.name, self.graph_name, sync, current_test()))
         return pool
 

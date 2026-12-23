@@ -220,6 +220,11 @@ class OracleConnectionProvider(ConnectionProvider):
 
     def _pool_of(self) -> Any:
         """The provider's pool, made if it has none: one, however many threads ask at once (see _making_pool)."""
+        # Read first without the lock, which only making it needs: every connection asks, and the pool, once made, is
+        # read whole (a single attribute's read is atomic). Asked again under the lock, if another thread made it.
+        pool = self._pool
+        if pool is not None:
+            return pool
         with self._making_pool:
             if self._pool is None:
                 self._pool = self._new_pool()

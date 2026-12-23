@@ -320,6 +320,56 @@ def test_a_postgres_pool_let_go_of_as_a_connection_opens_it_is_closed_and_not_gi
     assert made.left_open == []
 
 
+@pytest.mark.parametrize("ending", ["end", "close"])
+def test_a_postgres_pool_that_was_open_and_let_go_of_as_a_connection_opens_it_again_is_not_its_error(
+    ending: str, monkeypatch: pytest.MonkeyPatch
+):
+    # psycopg won't open a pool it opened and closed: a connection that read the open pool just before `end` or
+    # `close` let go of it raised psycopg's PoolClosed, where after `end` the next pool serves it and after `close` it
+    # is refused.
+    provider, get, made = postgres(monkeypatch)
+    pool = get()
+    pool.on_open = getattr(provider, ending)
+    if ending == "close":
+        with pytest.raises(DrivineError, match=CLOSED):
+            provider.connect()
+        assert made.made == [pool]
+    else:
+        with pytest.raises(Asked) as asked:
+            provider.connect()
+        assert asked.value.pool is made.made[-1] is not pool
+        provider.end()
+    assert made.left_open == []
+
+
+@pytest.mark.parametrize(
+    ("store", "asking"), [(oracle, "acquire"), (postgres, "getconn"), (neo4j, "session")], ids=IDS[:3]
+)
+def test_a_connection_asked_of_a_pool_as_it_closes_raises_drivine_error(
+    store: Store, asking: str, monkeypatch: pytest.MonkeyPatch
+):
+    # One that read the pool or driver just before the close was refused by it, closed, with the driver's own error.
+    provider, get, _ = store(monkeypatch)
+    pool = get()
+
+    def refused(*_: Any, **__: Any) -> None:
+        raise RuntimeError("the pool is not open")
+
+    # Not closed, the driver's own error is the driver's.
+    setattr(pool, asking, refused)
+    with pytest.raises(RuntimeError):
+        provider.connect()
+
+    def closing(*_: Any, **__: Any) -> None:
+        provider.close()
+        refused()
+
+    setattr(pool, asking, closing)
+    with pytest.raises(DrivineError, match=CLOSED) as raised:
+        provider.connect()
+    assert isinstance(raised.value.__cause__, RuntimeError)
+
+
 @pytest.mark.parametrize("store", ASYNC_STORES, ids=IDS)
 async def test_a_closed_async_provider_closes_what_it_made_and_refuses_a_connection_making_nothing(
     store: Store, monkeypatch: pytest.MonkeyPatch

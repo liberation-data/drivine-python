@@ -88,7 +88,7 @@ class PostgresConnectionProvider(ConnectionProvider):
         again after a pause, and finds the store made (see ddl_deadlocked; #287, liberation-data/drivine#454).
         """
         pool = self._opened_pool()
-        connection = pool.getconn()
+        connection = self._connection_of(pool)
         try:
             self._tables.ensure(lambda statement: self._ensure(connection, pool, statement))
             stored = self._list_text_stored(connection)
@@ -133,7 +133,7 @@ class PostgresConnectionProvider(ConnectionProvider):
         store layout migration runs on, as the graph it migrates is one `connect` refuses (see StoreLayoutMigration).
         """
         pool = self._opened_pool()
-        connection = pool.getconn()
+        connection = self._connection_of(pool)
         return PostgresConnection(connection, pool.putconn, f"postgres.{connection.info.backend_pid}", self.graph.name)
 
     def prepare_unjudged(self, connection: Connection) -> None:
@@ -172,7 +172,7 @@ class PostgresConnectionProvider(ConnectionProvider):
         """
         Closes the pool, as `end` does, and makes no pool after: a connection asked for then raises DrivineError, where
         after `end` it would make a pool that nothing closed. A connection that read the pool just before is refused by
-        the pool, which is closed (see _opened_pool).
+        the pool, which is closed, and raises DrivineError too (see _opened_pool and _connection_of).
         """
         self._let_go(closing=True)
 
@@ -191,15 +191,34 @@ class PostgresConnectionProvider(ConnectionProvider):
         """
         The provider's pool, open. Opening an open pool does nothing: two first connections open it once. A pool that
         `end` or `close` let go of as it was opened here is closed again, and the next one asked for: psycopg's pool,
-        closed before it was ever opened, opens when asked, so it would be left open with no provider to close it.
-        Once the provider is closed, that next one is DrivineError.
+        closed before it was ever opened, opens when asked, so it would be left open with no provider to close it. One
+        that was open, and was closed as it was opened again here, refuses to open: the next one is asked for too. Once
+        the provider is closed, that next one is DrivineError.
         """
         pool = self._pool_of()
-        pool.open()
+        try:
+            pool.open()
+        except Exception:
+            # One open before, let go of as it was opened again here, is closed, and psycopg won't open it again.
+            if self._pool is pool:
+                raise
+            return self._opened_pool()
         if self._pool is not pool:
             pool.close()
             return self._opened_pool()
         return pool
+
+    def _connection_of(self, pool: Any) -> Any:
+        """
+        A connection from `pool`, one `_opened_pool` gave. One asked for as the provider closes, from the pool it
+        closes, raises DrivineError, as one asked for after does, not psycopg's PoolClosed.
+        """
+        try:
+            return pool.getconn()
+        except Exception as error:
+            if self._closed:
+                raise closed_error(self) from error
+            raise
 
     def _pool_of(self) -> Any:
         """

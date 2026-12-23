@@ -67,7 +67,14 @@ class Neo4jConnectionProvider(ConnectionProvider):
             return self._driver
 
     def connect(self) -> Connection:
-        session = self.driver.session(database=self.database)  # pyright: ignore[reportUnknownMemberType]
+        driver = self.driver
+        try:
+            session = driver.session(database=self.database)  # pyright: ignore[reportUnknownMemberType]
+        except Exception as error:
+            # The driver read as the provider closes, and closed: DrivineError, as a connection asked for after gets.
+            if self._closed:
+                raise closed_error(self) from error
+            raise
         return Neo4jConnection(session, short_id(), engine=self.type)
 
     def end(self) -> None:
@@ -76,8 +83,8 @@ class Neo4jConnectionProvider(ConnectionProvider):
     def close(self) -> None:
         """
         Closes the driver, as `end` does, and makes no driver after: a connection asked for then raises DrivineError,
-        where after `end` it would make a driver that nothing closed. A session that read the driver just before is
-        refused by the driver, which is closed.
+        where after `end` it would make a driver that nothing closed. A connection that read the driver just before
+        is refused by the driver, which is closed, and raises DrivineError too.
         """
         self._let_go(closing=True)
 

@@ -111,7 +111,7 @@ class OracleConnectionProvider(ConnectionProvider):
         A connection, the graph's tables made first if this is the pool's first (schema statements commit on their own).
         """
         pool = self._pool_of()
-        connection = await pool.acquire()
+        connection = await self._connection_of(pool)
         try:
             await self._tables.ensure(lambda statement: self._ensure(connection, statement))
             return await self._connection(pool, connection)
@@ -125,7 +125,7 @@ class OracleConnectionProvider(ConnectionProvider):
         store layout migration runs on, as the graph it migrates is one `connect` refuses (see StoreLayoutMigration).
         """
         pool = self._pool_of()
-        connection = await pool.acquire()
+        connection = await self._connection_of(pool)
         try:
             self._check_version(connection)
             return await self._connection(pool, connection)
@@ -173,7 +173,7 @@ class OracleConnectionProvider(ConnectionProvider):
         """
         Closes the pool, as `end` does, and makes no pool after: a connection asked for then raises DrivineError, where
         after `end` it would make a pool that nothing closed. A connection that read the pool just before is refused by
-        the pool, which is closed.
+        the pool, which is closed, and raises DrivineError too (see _connection_of).
         """
         await self._let_go(closing=True)
 
@@ -234,6 +234,18 @@ class OracleConnectionProvider(ConnectionProvider):
         """
         module = store_statements("oracle", self.graph.name).session or []
         return [*module, *([NO_ADAPTIVE_PLANS] if self.sets_no_adaptive_plans else [])]
+
+    async def _connection_of(self, pool: Any) -> Any:
+        """
+        A connection from `pool`, one `_pool_of` gave. One asked for as the provider closes, from the pool it closes,
+        raises DrivineError, as one asked for after does, not python-oracledb's error of a closed pool.
+        """
+        try:
+            return await pool.acquire()
+        except Exception as error:
+            if self._closed:
+                raise closed_error(self) from error
+            raise
 
     def _pool_of(self) -> Any:
         """

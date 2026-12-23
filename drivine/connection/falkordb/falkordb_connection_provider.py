@@ -99,7 +99,8 @@ class FalkorDbConnectionProvider(ConnectionProvider):
     async def close(self) -> None:
         """
         Closes the client, as `end` does, and makes no client after: a connection asked for then raises DrivineError,
-        where after `end` it would make a client that nothing closed.
+        where after `end` it would make a client that nothing closed. A connection given out just before, and used
+        after, is redis-py's: its client connects again for it, and that socket is closed only as it is collected.
         """
         await self._let_go(closing=True)
 

@@ -38,6 +38,8 @@ class Made:
         made = self
 
         class It:
+            busy = 0
+
             def close(self, *_: Any, **__: Any) -> None:
                 made.closed.append(self)
 

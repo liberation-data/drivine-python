@@ -9,6 +9,7 @@ Each provider's pool, driver or client is a stub here, slow to make, as in
 tests/unit/test_providers_made_once_for_threads.py; SQLite's sessions are real, in a file of the test's own.
 """
 
+import logging
 import threading
 import time
 from collections.abc import Callable
@@ -28,6 +29,7 @@ from drivine.connection.falkordb.falkordb_connection_provider import (
 )
 from drivine.connection.neo4j import neo4j_connection_provider as async_neo4j_module
 from drivine.connection.neo4j.neo4j_connection_provider import Neo4jConnectionProvider as AsyncNeo4jConnectionProvider
+from drivine.connection.oracle import oracle_connection_provider as async_oracle_module
 from drivine.connection.oracle.oracle_connection_provider import (
     OracleConnectionProvider as AsyncOracleConnectionProvider,
 )
@@ -43,6 +45,7 @@ from drivine.sync.connection.connection_provider import ConnectionProvider
 from drivine.sync.connection.falkordb.falkordb_connection_provider import FalkorDbConnectionProvider
 from drivine.sync.connection.neo4j import neo4j_connection_provider
 from drivine.sync.connection.neo4j.neo4j_connection_provider import Neo4jConnectionProvider
+from drivine.sync.connection.oracle import oracle_connection_provider as oracle_module
 from drivine.sync.connection.oracle.oracle_connection_provider import OracleConnectionProvider
 from drivine.sync.connection.postgres.postgres_connection_provider import PostgresConnectionProvider
 from drivine.sync.connection.sqlite.sqlite_connection_provider import SqliteConnectionProvider
@@ -60,6 +63,7 @@ class Pool:
     def __init__(self, lazy: bool) -> None:
         self.opened = not lazy
         self.closed = False
+        self.busy = 0
         self.on_open: Callable[[], None] | None = None
 
     @property
@@ -531,3 +535,235 @@ def test_a_provider_without_a_close_of_its_own_is_ended_by_its_registry():
     with SyncDatabaseRegistry() as registry:
         registry.register(provider)
     assert provider.ended == 1
+
+
+class Code:
+    """The detail python-oracledb's errors carry, its code."""
+
+    def __init__(self, full_code: str) -> None:
+        self.full_code = full_code
+
+
+class OracleError(Exception):
+    """An error python-oracledb raises: its first argument carries its code."""
+
+    def __init__(self, full_code: str) -> None:
+        super().__init__(Code(full_code))
+
+
+class Draining:
+    """
+    A python-oracledb pool, as `close` finds it, with `busy` connections still out, each given back after `back_in`
+    seconds by a thread of its own. Without force it refuses to close while one is out, as python-oracledb does
+    (DPY-1005); forced, it closes, and a connection given back after is refused with python-oracledb's bare ValueError.
+    """
+
+    def __init__(self, busy: int, back_in: float | None) -> None:
+        self.busy = busy
+        self.closes: list[tuple[bool, int]] = []
+        """Each close asked, whether forced, and how many connections were out then."""
+        self.closed = False
+        self.released: list[Any] = []
+        for _ in range(busy if back_in is not None else 0):
+            threading.Timer(back_in or 0, self._back).start()
+        self.lock = threading.Lock()
+
+    def _back(self) -> None:
+        with self.lock:
+            self.busy -= 1
+
+    def _close(self, force: bool) -> None:
+        self.closes.append((force, self.busy))
+        if self.busy and not force:
+            raise OracleError("DPY-1005")
+        self.closed = True
+
+    def _release(self, connection: Any) -> None:
+        if self.closed:
+            raise ValueError("list.remove(x): x not in list")
+        self.released.append(connection)
+
+
+class SyncDraining(Draining):
+    def close(self, force: bool = False) -> None:
+        self._close(force)
+
+    def release(self, connection: Any) -> None:
+        self._release(connection)
+
+
+class AsyncDraining(Draining):
+    async def close(self, force: bool = False) -> None:
+        self._close(force)
+
+    async def release(self, connection: Any) -> None:
+        self._release(connection)
+
+
+@pytest.mark.parametrize("ending", ["end", "close"])
+def test_an_oracle_pool_let_go_of_is_closed_without_force_once_its_connections_are_back(ending: str):
+    # Closed by force while threads still ran statements on its sessions, a pool had python-oracledb raise a bare
+    # ValueError from their release, and once crashed the interpreter (#665).
+    provider = OracleConnectionProvider("ora", "localhost:1521/FREEPDB1")
+    provider._pool = pool = SyncDraining(busy=2, back_in=0.1)
+    started = time.monotonic()
+    getattr(provider, ending)()
+    assert pool.closes == [(False, 0)]
+    assert time.monotonic() - started < oracle_module.DRAIN_GRACE
+
+
+async def test_an_async_oracle_pool_let_go_of_is_closed_without_force_once_its_connections_are_back():
+    provider = AsyncOracleConnectionProvider("ora", "localhost:1521/FREEPDB1")
+    provider._pool = pool = AsyncDraining(busy=2, back_in=0.1)
+    await provider.close()
+    assert pool.closes == [(False, 0)]
+
+
+def test_an_oracle_pool_whose_connection_was_taken_as_it_closes_waits_for_that_one_too(monkeypatch: pytest.MonkeyPatch):
+    # One taken by a thread that read the pool just before it was let go of: python-oracledb refuses the close.
+    provider = OracleConnectionProvider("ora", "localhost:1521/FREEPDB1")
+    provider._pool = pool = SyncDraining(busy=0, back_in=None)
+    close = pool.close
+
+    def taken_as_closed(force: bool = False) -> None:
+        if not pool.closes:
+            pool.busy = 1
+            threading.Timer(0.05, pool._back).start()
+        close(force)
+
+    monkeypatch.setattr(pool, "close", taken_as_closed)
+    provider.close()
+    assert pool.closes == [(False, 1), (False, 0)]
+
+
+def test_an_oracle_pool_with_nothing_out_closes_at_once():
+    # `end` between test suites stays quick.
+    provider = OracleConnectionProvider("ora", "localhost:1521/FREEPDB1")
+    provider._pool = pool = SyncDraining(busy=0, back_in=None)
+    started = time.monotonic()
+    provider.end()
+    assert pool.closes == [(False, 0)]
+    assert time.monotonic() - started < 0.05
+
+
+@pytest.mark.parametrize("api", ["sync", "async"])
+async def test_an_oracle_pool_still_busy_after_the_grace_is_forced_closed_with_a_warning(
+    api: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+):
+    module = oracle_module if api == "sync" else async_oracle_module
+    monkeypatch.setattr(module, "DRAIN_GRACE", 0.05)
+    if api == "sync":
+        provider: Any = OracleConnectionProvider("ora", "localhost:1521/FREEPDB1")
+        provider._pool = pool = SyncDraining(busy=3, back_in=None)
+        with caplog.at_level(logging.WARNING, "drivine.connection"):
+            provider.close()
+    else:
+        provider = AsyncOracleConnectionProvider("ora", "localhost:1521/FREEPDB1")
+        provider._pool = pool = AsyncDraining(busy=3, back_in=None)
+        with caplog.at_level(logging.WARNING, "drivine.connection"):
+            await provider.close()
+    assert pool.closes[-1] == (True, 3)
+    assert all(not force for force, _ in pool.closes[:-1])
+    warnings = [it for it in caplog.records if it.levelno == logging.WARNING]
+    assert len(warnings) == 1
+    assert "3 connection(s) still out" in warnings[0].getMessage()
+
+
+class SessionCursor:
+    def execute(self, *_: Any) -> None:
+        pass
+
+    def fetchone(self) -> tuple[int]:
+        return (7,)
+
+    def close(self) -> None:
+        pass
+
+
+class PooledConnection:
+    """A python-oracledb connection, as the pool gives it: what `_connection` names, and what is given back."""
+
+    def __init__(self) -> None:
+        self.closed = 0
+
+    def cursor(self) -> SessionCursor:
+        return SessionCursor()
+
+    def close(self) -> None:
+        self.closed += 1
+
+
+@pytest.mark.parametrize("ending", ["end", "close"])
+def test_an_oracle_connection_given_back_to_a_pool_already_let_go_of_is_closed_and_raises_nothing(
+    ending: str, monkeypatch: pytest.MonkeyPatch
+):
+    # A release into a pool a forced close emptied raised python-oracledb's bare ValueError out of the query (#665).
+    monkeypatch.setattr(oracle_module, "DRAIN_GRACE", 0.01)
+    provider = OracleConnectionProvider("ora", "localhost:1521/FREEPDB1")
+    provider._pool = pool = SyncDraining(busy=1, back_in=None)
+    raw = PooledConnection()
+    connection = provider._connection(pool, raw)
+    getattr(provider, ending)()
+    assert pool.closed
+    connection.release()
+    assert raw.closed == 1
+    # A pool closed for good refuses with DPY-1002: closed quietly too.
+    raw2 = PooledConnection()
+    second = provider._connection(pool, raw2)
+
+    monkeypatch.setattr(pool, "release", raising(OracleError("DPY-1002")))
+    second.release()
+    assert raw2.closed == 1
+
+
+async def test_an_async_oracle_connection_given_back_to_a_pool_already_let_go_of_is_closed_and_raises_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setattr(async_oracle_module, "DRAIN_GRACE", 0.01)
+    provider = AsyncOracleConnectionProvider("ora", "localhost:1521/FREEPDB1")
+    provider._pool = pool = AsyncDraining(busy=1, back_in=None)
+    closed: list[Any] = []
+
+    class AsyncCursor(SessionCursor):
+        async def execute(self, *_: Any) -> None:  # type: ignore[override]
+            pass
+
+        async def fetchone(self) -> tuple[int]:  # type: ignore[override]
+            return (7,)
+
+    class AsyncPooled:
+        def cursor(self) -> AsyncCursor:
+            return AsyncCursor()
+
+        async def close(self) -> None:
+            closed.append(self)
+
+    raw = AsyncPooled()
+    connection = await provider._connection(pool, raw)
+    await provider.close()
+    await connection.release()
+    assert closed == [raw]
+
+
+def raising(error: BaseException) -> Callable[[Any], None]:
+    def release(_: Any) -> None:
+        raise error
+
+    return release
+
+
+def test_an_oracle_release_that_fails_otherwise_still_raises(monkeypatch: pytest.MonkeyPatch):
+    provider = OracleConnectionProvider("ora", "localhost:1521/FREEPDB1")
+    provider._pool = pool = SyncDraining(busy=0, back_in=None)
+    raw = PooledConnection()
+
+    # To a pool still the provider's, even python-oracledb's ValueError is raised: nothing let the pool go.
+    monkeypatch.setattr(pool, "release", raising(ValueError("list.remove(x): x not in list")))
+    with pytest.raises(ValueError):
+        provider._connection(pool, raw).release()
+    # To one let go of, an error that isn't the closed pool's is raised.
+    provider.end()
+    monkeypatch.setattr(pool, "release", raising(OracleError("DPY-4011")))
+    with pytest.raises(OracleError):
+        provider._connection(pool, raw).release()
+    assert raw.closed == 0

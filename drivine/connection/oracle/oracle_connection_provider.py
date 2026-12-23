@@ -51,7 +51,8 @@ x not in list") raised from its release, and once the interpreter crashed, a sta
 was tearing down (#665). Waited for, the statements finish, the connections come back, and the pool closes without
 force; a connection asked for meanwhile is refused (see _connection_of). A statement is normally done in well under a
 second: one still running after the grace is cut short, the pool forced closed, with a warning that says how many
-connections were still out. Nothing out, nothing is waited for: `end` between test suites stays quick.
+connections were still out. Nothing out, nothing is waited for: `end` between test suites stays quick. A connection
+the caller of `end` or `close` holds itself is waited for too, the whole grace: give it back first.
 """
 
 DRAIN_POLL = 0.01
@@ -226,21 +227,28 @@ class OracleConnectionProvider(ConnectionProvider):
         """
         Closes `pool`, one `_let_go` let go of, once the connections out of it are back: without force, as soon as none
         is out, and forced, with a warning, if some are still out after DRAIN_GRACE. A connection taken from it in the
-        meantime, by a thread that read the pool just before it was let go of, is waited for too.
+        meantime, by a thread that read the pool just before it was let go of, is waited for too. A wait cut short, the
+        task cancelled or the thread interrupted, closes the pool by force before it raises: the provider has let go of
+        it, and nothing else would close it.
         """
         deadline = time.monotonic() + DRAIN_GRACE
-        while True:
-            if pool.busy == 0:
-                try:
-                    await pool.close(force=False)
-                    return
-                except Exception as error:
-                    # A connection was taken, or is being waited for, since: waited for, as the rest are.
-                    if _driver_code(error) != POOL_HAS_BUSY_CONNECTIONS:
-                        raise
-            if time.monotonic() >= deadline:
-                break
-            await sleep(DRAIN_POLL)
+        try:
+            while True:
+                if pool.busy == 0:
+                    try:
+                        await pool.close(force=False)
+                        return
+                    except Exception as error:
+                        # A connection was taken, or is being waited for, since: waited for, as the rest are.
+                        if _driver_code(error) != POOL_HAS_BUSY_CONNECTIONS:
+                            raise
+                if time.monotonic() >= deadline:
+                    break
+                await sleep(DRAIN_POLL)
+        except BaseException:
+            with contextlib.suppress(Exception):
+                await pool.close(force=True)
+            raise
         logger.warning(
             "ORACLE database '%s': %d connection(s) still out of the pool %.1f s after it was let go of; closing it "
             "by force, which ends the statements they run.",

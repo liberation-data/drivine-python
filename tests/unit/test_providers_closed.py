@@ -9,6 +9,7 @@ Each provider's pool, driver or client is a stub here, slow to make, as in
 tests/unit/test_providers_made_once_for_threads.py; SQLite's sessions are real, in a file of the test's own.
 """
 
+import asyncio
 import logging
 import threading
 import time
@@ -767,3 +768,29 @@ def test_an_oracle_release_that_fails_otherwise_still_raises(monkeypatch: pytest
     with pytest.raises(OracleError):
         provider._connection(pool, raw).release()
     assert raw.closed == 0
+
+
+async def test_an_async_oracle_drain_cancelled_closes_the_pool_by_force_before_it_raises():
+    # The provider has let go of the pool: a drain cut short and left open would leave its sessions open for good.
+    provider = AsyncOracleConnectionProvider("ora", "localhost:1521/FREEPDB1")
+    provider._pool = pool = AsyncDraining(busy=1, back_in=None)
+    closing = asyncio.ensure_future(provider.close())
+    await asyncio.sleep(0.05)
+    closing.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await closing
+    assert pool.closes[-1] == (True, 1)
+    assert pool.closed
+
+
+def test_an_oracle_drain_interrupted_closes_the_pool_by_force_before_it_raises(monkeypatch: pytest.MonkeyPatch):
+    provider = OracleConnectionProvider("ora", "localhost:1521/FREEPDB1")
+    provider._pool = pool = SyncDraining(busy=1, back_in=None)
+
+    def interrupted(_: float) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(oracle_module, "sleep", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        provider.end()
+    assert pool.closes == [(True, 1)]

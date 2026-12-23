@@ -16,6 +16,7 @@ import pytest
 
 from drivine import DrivineError, QuerySpecification, cypher_statement
 from drivine.sync import PersistenceManagerFactory
+from drivine.sync.connection.oracle import oracle_connection_provider
 from tests.sync_integration.conftest import ORACLE, POSTGRES
 from tests.sync_integration.sql.new_graph import drop_graph, new_graph_registry, registry_on
 
@@ -72,8 +73,11 @@ def closed(pool: Any) -> bool:
 
 @pytest.mark.parametrize("store", SQL_STORES)
 def test_a_registry_closed_as_threads_query_raises_only_drivine_error_and_leaves_nothing_open(
-    store: str, factory: PersistenceManagerFactory, caplog: pytest.LogCaptureFixture
+    store: str, factory: PersistenceManagerFactory, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ):
+    # Long enough that a slow box drains in time: what is asserted is that the pool closed once its connections were
+    # back, not how fast they came back.
+    monkeypatch.setattr(oracle_connection_provider, "DRAIN_GRACE", 60.0)
     warm, name = new_graph_registry(store)
     PersistenceManagerFactory(warm).get(store).execute(QuerySpecification[Any](cypher_statement("CREATE (:Warm)")))
     warm.close()

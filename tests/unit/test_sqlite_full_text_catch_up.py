@@ -614,12 +614,10 @@ class TestTheHost:
         [flags] = session.query("SELECT flags FROM pragma_function_list WHERE name = 'drivine_fail' AND narg = 1", {})
         assert flags["flags"] & apsw.SQLITE_DETERMINISTIC == 0
 
-    def test_the_modules_extension_gives_a_texts_words_as_an_fts5_table_holds_them_from_host_version_10(self):
+    def test_the_modules_extension_gives_a_texts_words_as_an_fts5_table_holds_them(self):
         connection = apsw.Connection(":memory:")
         try:
             sqlite_extension.load(connection)
-            if sqlite_extension.HOST_VERSION < 10:
-                pytest.skip("drivine_fts_words is the module's from host version 10 (drivine-cypher-spec#834)")
             found = connection.execute(
                 "SELECT drivine_fts_words('Graph DATABASES'), drivine_fts_words(NULL), drivine_fts_words(' -- ')"
             ).fetchall()

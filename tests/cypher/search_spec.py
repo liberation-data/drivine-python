@@ -336,13 +336,7 @@ NOT_HELD: the steps (from 1), the stores or groups they are held on, and the iss
 doesn't read `today`.
 """
 
-NOT_HELD: dict[str, list[Hold]] = {
-    # Memgraph indexes only the first property of a text index over several when another text index was made before
-    # it, as search.yaml's Doc index is (memgraph/memgraph#5353, liberation-data/drivine4j#762), so drivine4j holds
-    # these. drivine-python makes a full-text index over several properties on Memgraph over the whole label (see
-    # schema_grammar's Memgraph `create_full_text`), which indexes every property, and passes them.
-    "Several properties": [Hold(_MEMGRAPH, ("memgraph",), (1, 2, 3))],
-}
+NOT_HELD: dict[str, list[Hold]] = {}
 """
 The steps search.yaml's `today` says a store fails that drivine-python passes, and why: they are checked as any other
 step is. With HELD, they are every step `today` names.

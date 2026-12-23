@@ -260,8 +260,7 @@ def test_a_full_text_index_is_kept_as_its_nodes_are_written(runner: Runner, tmp_
     writes for, and each search's plan catches up, is the table a rebuild makes.
     """
     writes = SPEC.writes
-    if writes is None:
-        pytest.skip("search.yaml at this tag has no writes (liberation-data/drivine-cypher-spec#834)")
+    assert writes is not None, "search.yaml has writes from v0.68.0 (liberation-data/drivine-cypher-spec#834)"
     runner.ready((writes.index,), graph=writes.graph)
     for index, step in enumerate(writes.steps):
         if step.search is None:

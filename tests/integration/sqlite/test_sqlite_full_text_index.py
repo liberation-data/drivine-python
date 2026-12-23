@@ -3,7 +3,6 @@ A full-text index on SQLite is an FTS5 table of its label's nodes' words (libera
 node table's triggers queue each node written, and a search that reads the table catches it up first, where it is
 behind, in its own transaction. Where the catch-up can't write, on a connection that may only read or a file another
 connection keeps locked, the search is planned again with no FTS5 table, and finds the same nodes from the node table.
-A module before #834 makes no FTS5 table, and these are skipped.
 """
 
 from __future__ import annotations
@@ -11,7 +10,6 @@ from __future__ import annotations
 from typing import Annotated, Any
 
 import apsw
-import pytest
 
 from drivine import (
     DatabaseRegistry,
@@ -27,18 +25,11 @@ from drivine import (
 )
 from drivine.connection.sqlite.sqlite_connection import SqliteConnection
 from drivine.connection.sqlite.sqlite_connection_provider import SqliteConnectionProvider
-from drivine.cypher.shared_compiler import full_text_index_lookup
 
 
 class Recipe(NodeFragment, labels=["Recipe"]):
     id: Annotated[str, NodeId()]
     body: Annotated[str, FullTextIndex()]
-
-
-@pytest.fixture(autouse=True)
-def fts5_made() -> None:
-    if full_text_index_lookup("SQLITE", "drivine", "Recipe", ["body"]) is None:
-        pytest.skip("The shared module makes a SQLite full-text index an FTS5 table from drivine-cypher-spec#834")
 
 
 async def side_table(pm: PersistenceManager) -> str:

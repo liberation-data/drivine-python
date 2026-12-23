@@ -13,7 +13,7 @@ from drivine.backend.sql.store_layout import stamping
 from drivine.backend.store_statements import store_statements
 from drivine.connection.database_type import DatabaseType
 from drivine.sync.connection.connection import Connection
-from drivine.sync.connection.connection_provider import ConnectionProvider
+from drivine.sync.connection.connection_provider import ConnectionProvider, closed_error
 from drivine.sync.connection.graph_tables import GraphTables, judge
 from drivine.sync.connection.oracle.oracle_connection import OracleConnection
 from drivine.sync.manager.contention import ddl_deadlocked, when_not_contended
@@ -99,6 +99,11 @@ class OracleConnectionProvider(ConnectionProvider):
         Held while the pool is made or let go: threads of the sync API that connect at once to a provider not yet
         connected share one pool, where each made one of its own and all but the last were left open (#662).
         """
+        self._closed = False
+        """
+        Whether `close` has let the provider go: it makes no pool after, where `end` lets the next connection
+        make one.
+        """
         self._tables = GraphTables(self.graph.ensuring)
         self._cypher_refusal: str | None = None
         """Why this store runs no Cypher, found on the first connection: see oracle_refusal. None where it runs it."""
@@ -164,8 +169,20 @@ class OracleConnectionProvider(ConnectionProvider):
         )
 
     def end(self) -> None:
+        self._let_go(closing=False)
+
+    def close(self) -> None:
+        """
+        Closes the pool, as `end` does, and makes no pool after: a connection asked for then raises DrivineError, where
+        after `end` it would make a pool that nothing closed. A connection that read the pool just before is refused by
+        the pool, which is closed.
+        """
+        self._let_go(closing=True)
+
+    def _let_go(self, closing: bool) -> None:
         # Cleared before waiting, so a second call made meanwhile doesn't close the pool again.
         with self._making_pool:
+            self._closed = self._closed or closing
             pool, self._pool = self._pool, None
         self._tables.forget()
         if pool is not None:
@@ -221,7 +238,10 @@ class OracleConnectionProvider(ConnectionProvider):
         return [*module, *([NO_ADAPTIVE_PLANS] if self.sets_no_adaptive_plans else [])]
 
     def _pool_of(self) -> Any:
-        """The provider's pool, made if it has none: one, however many threads ask at once (see _making_pool)."""
+        """
+        The provider's pool, made if it has none: one, however many threads ask at once (see _making_pool). Once the
+        provider is closed, it makes none, and raises DrivineError.
+        """
         # Read first without the lock, which only making it needs: every connection asks, and the pool, once made, is
         # read whole (a single attribute's read is atomic). Asked again under the lock, if another thread made it.
         pool = self._pool
@@ -229,6 +249,8 @@ class OracleConnectionProvider(ConnectionProvider):
             return pool
         with self._making_pool:
             if self._pool is None:
+                if self._closed:
+                    raise closed_error(self)
                 self._pool = self._new_pool()
             return self._pool
 

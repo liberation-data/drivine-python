@@ -14,7 +14,7 @@ from drivine.connection.database_type import DatabaseType
 from drivine.connection.postgres.postgres_startup import PostgresStartup, own_options
 from drivine.sync import concurrency
 from drivine.sync.connection.connection import Connection
-from drivine.sync.connection.connection_provider import ConnectionProvider
+from drivine.sync.connection.connection_provider import ConnectionProvider, closed_error
 from drivine.sync.connection.graph_tables import GraphTables, judge
 from drivine.sync.connection.postgres.postgres_connection import PostgresConnection
 from drivine.sync.manager.contention import ddl_deadlocked, when_not_contended
@@ -70,6 +70,11 @@ class PostgresConnectionProvider(ConnectionProvider):
         Held while the pool is made or let go: threads of the sync API that connect at once to a provider not yet
         connected share one pool, where each made one of its own and all but the last were left open (#662).
         """
+        self._closed = False
+        """
+        Whether `close` has let the provider go: it makes no pool after, where `end` lets the next connection
+        make one.
+        """
         self._tables = GraphTables(self.graph.ensuring)
         # The pool's answer to the store's probe of <graph>_list_text, asked once: see `_list_text_stored`.
         self._list_text: bool | None = None
@@ -82,9 +87,7 @@ class PostgresConnectionProvider(ConnectionProvider):
         that waited for another's making may be when it then runs the block's statements over tables in use, is run
         again after a pause, and finds the store made (see ddl_deadlocked; #287, liberation-data/drivine#454).
         """
-        pool = self._pool_of()
-        # Opening an open pool does nothing: two first connections open it once.
-        pool.open()
+        pool = self._opened_pool()
         connection = pool.getconn()
         try:
             self._tables.ensure(lambda statement: self._ensure(connection, pool, statement))
@@ -129,8 +132,7 @@ class PostgresConnectionProvider(ConnectionProvider):
         A connection that neither makes the graph's tables nor judges its store layout, as `connect` does first: what a
         store layout migration runs on, as the graph it migrates is one `connect` refuses (see StoreLayoutMigration).
         """
-        pool = self._pool_of()
-        pool.open()
+        pool = self._opened_pool()
         connection = pool.getconn()
         return PostgresConnection(connection, pool.putconn, f"postgres.{connection.info.backend_pid}", self.graph.name)
 
@@ -164,8 +166,20 @@ class PostgresConnectionProvider(ConnectionProvider):
         PostgresStoredFunctions.ensured(graph.name)
 
     def end(self) -> None:
+        self._let_go(closing=False)
+
+    def close(self) -> None:
+        """
+        Closes the pool, as `end` does, and makes no pool after: a connection asked for then raises DrivineError, where
+        after `end` it would make a pool that nothing closed. A connection that read the pool just before is refused by
+        the pool, which is closed (see _opened_pool).
+        """
+        self._let_go(closing=True)
+
+    def _let_go(self, closing: bool) -> None:
         # Cleared before waiting, so a second call made meanwhile doesn't close the pool again.
         with self._making_pool:
+            self._closed = self._closed or closing
             pool, self._pool = self._pool, None
         self._tables.forget()
         # A pool closed is a new one when it opens again: asked again.
@@ -173,8 +187,25 @@ class PostgresConnectionProvider(ConnectionProvider):
         if pool is not None:
             pool.close()
 
+    def _opened_pool(self) -> Any:
+        """
+        The provider's pool, open. Opening an open pool does nothing: two first connections open it once. A pool that
+        `end` or `close` let go of as it was opened here is closed again, and the next one asked for: psycopg's pool,
+        closed before it was ever opened, opens when asked, so it would be left open with no provider to close it.
+        Once the provider is closed, that next one is DrivineError.
+        """
+        pool = self._pool_of()
+        pool.open()
+        if self._pool is not pool:
+            pool.close()
+            return self._opened_pool()
+        return pool
+
     def _pool_of(self) -> Any:
-        """The provider's pool, made if it has none: one, however many threads ask at once (see _making_pool)."""
+        """
+        The provider's pool, made if it has none: one, however many threads ask at once (see _making_pool). Once the
+        provider is closed, it makes none, and raises DrivineError.
+        """
         # Read first without the lock, which only making it needs: every connection asks, and the pool, once made, is
         # read whole (a single attribute's read is atomic). Asked again under the lock, if another thread made it.
         pool = self._pool
@@ -182,6 +213,8 @@ class PostgresConnectionProvider(ConnectionProvider):
             return pool
         with self._making_pool:
             if self._pool is None:
+                if self._closed:
+                    raise closed_error(self)
                 self._pool = self._new_pool()
             return self._pool
 

@@ -68,7 +68,8 @@ holding [the schema](07-schema.md#schema) if you declare one, and leaving it clo
 closes drivine4j with its context. In an application, [your own assembly holds it](09-with-pi-pilgrim.md#with-pi-pilgrim), and closes it
 when it closes.
 
-Or, without the assembly, register the database yourself. Leaving the registry closes it:
+Or, without the assembly, register the database yourself. Leaving the registry closes it, and its drivers and pools
+with it: a manager made from it then raises `DrivineError`, rather than open a pool that nothing would close.
 
 ```python
 from drivine import DatabaseRegistry, PersistenceManagerFactory, StatelessGraphObjectManager

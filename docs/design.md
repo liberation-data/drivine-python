@@ -138,8 +138,12 @@ registry.build_or_resolve_from_env("analytics") # ANALYTICS_DATABASE_TYPE, ...
   - Pool max 40, connection timeout 5 s.
   - Neptune uses a dummy auth token, TLS and a pool of one.
   - Oracle and Postgres run their graph-table DDL on first connection.
-- `await registry.close()` ends every provider, at application shutdown. Leaving `async with DatabaseRegistry()` calls
-  it, and so does closing the `DrivineAssembly` that made the registry.
+- `await registry.close()` closes every provider for good, at application shutdown. Leaving `async with
+  DatabaseRegistry()` calls it, and so does closing the `DrivineAssembly` that made the registry. A closed provider
+  makes no pool, driver or client again: a connection asked of it after, by a manager made before or a query that raced
+  the close, raises `DrivineError`, where it would have made a pool that nothing closed. To connect again, register the
+  databases in a new registry. A provider's `end()` closes its pool or driver and leaves it usable: its next connection
+  makes another (the integration tests end their Oracle pools so between modules).
 
 ## Transactions
 

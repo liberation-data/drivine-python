@@ -46,22 +46,25 @@ def oracle_refusal(version: Any) -> str | None:
 
 DRAIN_GRACE = 5.0
 """
-How long, in seconds, `end` and `close` wait for the connections out of the pool they let go of to come back before
-they close it. python-oracledb's forced close, made while other threads still ran statements on the pool's sessions,
-took those sessions from under them: a connection given back after had python-oracledb's `ValueError` ("list.remove(x):
-x not in list") raised from its release, and once the interpreter crashed, a statement running on a session the close
-was tearing down (#665). Waited for, the statements finish, the connections come back, and the pool closes without
-force; a connection asked for meanwhile is refused (see _connection_of). A statement is normally done in well under a
-second: one still running after the grace is cut short, the pool forced closed, with a warning that says how many
-connections were still out. Nothing out, nothing is waited for: `end` between test suites stays quick. A connection
-the caller of `end` or `close` holds itself is waited for too, the whole grace: give it back first.
+How long, in seconds, `end` and `close` wait for the connections out of the pool they let go of to come back before they
+close it. python-oracledb's forced close, made while other threads still ran statements on the pool's sessions, took
+those sessions from under them: a connection given back after had python-oracledb's `ValueError` ("list.remove(x): x not
+in list") raised from its release, and once the interpreter crashed, a statement running on a session the close was
+tearing down (#665). Waited for, the statements finish, the connections come back, and the pool closes without force; a
+connection asked for meanwhile comes from the next pool, or after `close` is refused (see _acquired). A statement is
+normally done in well under a second: one still running after the grace is cut short, the pool forced closed, with a
+warning that says how many connections were still out. Nothing out, nothing is waited for: `end` between test suites
+stays quick. A connection the caller of `end` or `close` holds itself is waited for too, the whole grace: give it back
+first.
 """
 
 DRAIN_POLL = 0.01
 """How often, in seconds, `end` and `close` look again whether the pool they let go of has its connections back."""
 
 POOL_NOT_OPEN = "DPY-1002"
-"""python-oracledb's error of a pool closed, as a connection is given back to one `end` or `close` closed."""
+"""
+python-oracledb's error of a pool closed, as a connection is given back to, or asked of, one `end` or `close` closed.
+"""
 
 POOL_HAS_BUSY_CONNECTIONS = "DPY-1005"
 """python-oracledb's refusal to close a pool, without force, that has connections out or a request waiting for one."""
@@ -144,8 +147,7 @@ class OracleConnectionProvider(ConnectionProvider):
         """
         A connection, the graph's tables made first if this is the pool's first (schema statements commit on their own).
         """
-        pool = self._pool_of()
-        connection = self._connection_of(pool)
+        pool, connection = self._acquired()
         try:
             self._tables.ensure(lambda statement: self._ensure(connection, statement))
             return self._connection(pool, connection)
@@ -158,8 +160,7 @@ class OracleConnectionProvider(ConnectionProvider):
         A connection that neither makes the graph's tables nor judges its store layout, as `connect` does first: what a
         store layout migration runs on, as the graph it migrates is one `connect` refuses (see StoreLayoutMigration).
         """
-        pool = self._pool_of()
-        connection = self._connection_of(pool)
+        pool, connection = self._acquired()
         try:
             self._check_version(connection)
             return self._connection(pool, connection)
@@ -211,7 +212,7 @@ class OracleConnectionProvider(ConnectionProvider):
         """
         Closes the pool, as `end` does, and makes no pool after: a connection asked for then raises DrivineError, where
         after `end` it would make a pool that nothing closed. A connection that read the pool just before is refused by
-        the pool, which is closed, and raises DrivineError too (see _connection_of).
+        the pool, which is closed, and raises DrivineError too (see _acquired).
         """
         self._let_go(closing=True)
 
@@ -331,14 +332,20 @@ class OracleConnectionProvider(ConnectionProvider):
         module = store_statements("oracle", self.graph.name).session or []
         return [*module, *([NO_ADAPTIVE_PLANS] if self.sets_no_adaptive_plans else [])]
 
-    def _connection_of(self, pool: Any) -> Any:
+    def _acquired(self) -> tuple[Any, Any]:
         """
-        A connection from `pool`, one `_pool_of` gave. One asked for as the provider closes, from the pool it closes,
-        raises DrivineError, as one asked for after does, not python-oracledb's error of a closed pool.
+        The provider's pool, and a connection from it. One asked of a pool that `end` or `close` let go of and closed
+        as it asked, refused by the pool (DPY-1002), is asked again: of the next pool after `end`, and after `close`
+        refused with DrivineError, as one asked for after is, not python-oracledb's error of a closed pool. Asked again
+        only for a pool let go of, so each try needs another `end`. Any other error of one asked for as the provider
+        closes is DrivineError too.
         """
+        pool = self._pool_of()
         try:
-            return pool.acquire()
+            return pool, pool.acquire()
         except Exception as error:
+            if self._pool is not pool and _driver_code(error) == POOL_NOT_OPEN:
+                return self._acquired()
             if self._closed:
                 raise closed_error(self) from error
             raise

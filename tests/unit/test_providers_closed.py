@@ -794,3 +794,44 @@ def test_an_oracle_drain_interrupted_closes_the_pool_by_force_before_it_raises(m
     with pytest.raises(KeyboardInterrupt):
         provider.end()
     assert pool.closes == [(True, 1)]
+
+
+@pytest.mark.parametrize("ending", ["end", "close"])
+def test_an_oracle_connection_asked_of_a_pool_let_go_of_as_it_asked_is_asked_again(
+    ending: str, monkeypatch: pytest.MonkeyPatch
+):
+    # One that read the pool just before `end` drained and closed it had python-oracledb's DPY-1002 raised raw, where
+    # after `end` the next pool serves it and after `close` it is refused, as on Postgres.
+    provider, get, made = oracle(monkeypatch)
+
+    def asked(self: Pool, *_: Any, **__: Any) -> None:
+        raise Asked(self)
+
+    monkeypatch.setattr(SyncPool, "acquire", asked, raising=False)
+    pool = get()
+
+    def let_go_as_asked(*_: Any, **__: Any) -> None:
+        getattr(provider, ending)()
+        raise OracleError("DPY-1002")
+
+    pool.acquire = let_go_as_asked  # type: ignore[attr-defined]
+    if ending == "close":
+        with pytest.raises(DrivineError, match=CLOSED) as raised:
+            provider.connect()
+        assert isinstance(raised.value.__context__, OracleError)
+        assert made.made == [pool]
+    else:
+        with pytest.raises(Asked) as answered:
+            provider.connect()
+        assert answered.value.pool is made.made[-1] is not pool
+
+        # Asked again only once the pool is let go of: a pool still the provider's that is not open raises its error.
+        def not_open(*_: Any, **__: Any) -> None:
+            raise OracleError("DPY-1002")
+
+        made.made[-1].acquire = not_open  # type: ignore[attr-defined]
+        with pytest.raises(OracleError):
+            provider.connect()
+        assert len(made.made) == 2
+        provider.end()
+    assert made.left_open == []

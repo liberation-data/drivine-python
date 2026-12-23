@@ -88,7 +88,16 @@ def test_rag_in_one_sqlite_file_runs_as_written(tmp_path: Path, monkeypatch: pyt
     (page,) = [it for it in DOCS.glob("[0-9][0-9]-*.md") if it.read_text().startswith("## RAG in one SQLite file\n")]
     (printed,) = re.findall(r"It prints:\n\n```\n(.*?)```", page.read_text(), re.S)
     monkeypatch.chdir(tmp_path)
-    run("".join(samples("RAG in one SQLite file")))
+    # Then the page's own retrieve, given punctuation alone, which the full-text search would refuse.
+    punctuation = """
+async def punctuation() -> None:
+    async with RagDrivine() as drivine:
+        await retrieve(drivine.graph_object_manager(), "…", [0.2, 1.0, 0.0, 0.0])
+
+
+asyncio.run(punctuation())
+"""
+    run("".join(samples("RAG in one SQLite file")) + punctuation)
     assert capsys.readouterr().out == printed
     # And nothing but the one file, with SQLite's log of it while it is open.
     assert {it.name for it in tmp_path.iterdir()} <= {"rag.db", "rag.db-wal", "rag.db-shm"}

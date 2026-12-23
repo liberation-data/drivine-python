@@ -135,7 +135,7 @@ async def retrieve(
     gom: StatelessGraphObjectManager, question: str, embedding: list[float], *, top_k: int = 3, candidates: int = 4
 ) -> list[ChunkInDocument]:
     query = full_text_query(question)
-    matching = await gom.load_matching(Chunk, query, top_k=candidates) if query.split() else []
+    matching = await gom.load_matching(Chunk, query, top_k=candidates) if re.search(r"\w", query) else []
     nearest = await gom.load_nearest(Chunk, embedding, top_k=candidates)
     ids = fused(matching, nearest)[:top_k]
     views = await gom.load_all(ChunkInDocument, where=refs(ChunkInDocument).chunk.id.in_(ids))
@@ -202,7 +202,8 @@ still of use within its own search, as a `threshold` that drops the far or weak 
 `NOT tomato`, is refused with a `DrivineError`: "A full-text query needs a word to look for". Escape it first.
 Drivine has no helper for this yet: `full_text_query` above replaces each character Lucene's syntax reads with a space
 and lowers the case, so that `AND`, `OR` and `NOT` are words, and `retrieve` leaves the full-text search out when no
-word is left. A search ignores case, so lowering it finds the same chunks.
+letter or digit is left, as in `?` or `…`, which would be refused too. A search ignores case, so lowering it finds the
+same chunks.
 
 ### At scale
 

@@ -102,7 +102,7 @@ def retrieve(
     gom: StatelessGraphObjectManager, question: str, embedding: list[float], *, top_k: int = 3, candidates: int = 4
 ) -> Retrieved:
     query = full_text_query(question)
-    matching = gom.load_matching(Chunk, query, top_k=candidates) if query.split() else []
+    matching = gom.load_matching(Chunk, query, top_k=candidates) if re.search(r"\w", query) else []
     nearest = gom.load_nearest(Chunk, embedding, top_k=candidates)
     ids = fused(matching, nearest)[:top_k]
     views = gom.load_all(ChunkInDocument, where=refs(ChunkInDocument).chunk.id.in_(ids))
@@ -163,6 +163,10 @@ def test_the_graph_and_its_schema_are_in_the_one_file_and_the_file_reopened_give
     with DatabaseRegistry() as registry:
         registry.builder().database_type(DatabaseType.SQLITE).database_name(path).register()
         gom = StatelessGraphObjectManager(PersistenceManagerFactory(registry).get())
+        assert sorted((it.label, it.properties) for it in gom.indexes.list("RANGE")) == [
+            ("Chunk", ("id",)),
+            ("Document", ("id",)),
+        ]
         assert [(it.label, it.properties) for it in gom.indexes.list("FULLTEXT")] == [("Chunk", ("text",))]
         assert [(it.label, it.properties, it.dimensions, it.similarity) for it in gom.indexes.list("VECTOR")] == [
             ("Chunk", ("embedding",), 4, "COSINE")
@@ -196,7 +200,10 @@ def test_text_a_user_typed_is_searched_as_its_words_once_the_operators_are_taken
         assert ids(gom.load_matching(Chunk, full_text_query("NOT tomato"), top_k=10)) == ["c1", "c3", "c5"]
         typed = 'tomato && (leaves "curl: ~2^3 \\ / { } [ ] ! *'
         assert ids(gom.load_matching(Chunk, full_text_query(typed), top_k=10)) == ["c5", "c1", "c3"]
-        # A question with no word left searches by its embedding alone.
-        found = retrieve(gom, "?", QUESTION_EMBEDDING)
-        assert found.matching == []
-        assert [it.chunk.id for it in found.hits] == ["c2", "c5", "c6"]
+        # A question with no word left, operators or other punctuation alone, searches by its embedding alone.
+        with pytest.raises(DrivineError, match="needs a word to look for"):
+            gom.load_matching(Chunk, full_text_query("…"), top_k=10)
+        for typed in ["?", "…", "' -- ,."]:
+            found = retrieve(gom, typed, QUESTION_EMBEDDING)
+            assert found.matching == []
+            assert [it.chunk.id for it in found.hits] == ["c2", "c5", "c6"]

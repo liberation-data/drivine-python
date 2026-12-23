@@ -2,12 +2,14 @@
 # change that, and run the script again.
 from __future__ import annotations
 
+import copy
 import dataclasses
 import logging
 import time
-from collections.abc import Callable, Sequence
-from typing import Any, TypeVar
+from collections.abc import Callable, Mapping, Sequence
+from typing import Any, TypeVar, cast
 
+from drivine.backend.graph_statement import FullTextCatchUp
 from drivine.backend.sql.sql_graph import DEFAULT_GRAPH
 from drivine.backend.sqlite.sqlite_graph import CYPHER, JSON_ROWS
 from drivine.connection.postgres.postgres_result_mapper import PostgresResultMapper
@@ -35,7 +37,9 @@ class SqliteConnection(Connection):
     statement commits itself, as a statement does on the graph engines. A transaction takes the file's write lock as it
     begins, so one writer works at a time. Rows are dicts of their columns, as on Postgres; a statement that opens with
     `/* drivine:json */` has its text values read as JSON. A Cypher statement is compiled to SQL over the graph's tables
-    (see shared_compiler), and gives a row as a graph engine gives it: its one item, or a list of its items.
+    (see shared_compiler), and gives a row as a graph engine gives it: its one item, or a list of its items. A
+    full-text search that reads its index's FTS5 table catches the table up first, by `query`, its check, catch-up and
+    read in one snapshot (see SqliteSession.searched); `open_cursor` refuses one.
 
     Each call on the file blocks, so it runs on the session's own thread and the event loop goes on meanwhile (see
     concurrency.blocking); the sync API runs it there too, as that thread has the stack SQLite's functions want (see
@@ -62,9 +66,30 @@ class SqliteConnection(Connection):
         indexes = vector_indexes(self, "SQLITE", self.graph, finalized)
         statement, parameters, compiled = _compiled(finalized, self.graph, indexes)
         start = time.perf_counter()
-        run = self.session.query_writing if compiled and _writes(statement) else self.session.query
-        rows = concurrency.blocking(run, statement, parameters, on=self.session.thread)
-        log_statement(self.session_id, finalized, start)
+        catch_up = finalized.full_text_catch_up
+        ran = finalized
+        if catch_up is not None:
+
+            def without() -> tuple[str, Any]:
+                nonlocal ran
+                ran = _replanned(finalized, catch_up)
+                replanned, values, _ = _compiled(ran, self.graph, indexes)
+                return replanned, values
+
+            rows = concurrency.blocking(
+                self.session.searched,
+                statement,
+                parameters,
+                catch_up.behind,
+                catch_up.statements,
+                without,
+                on=self.session.thread,
+            )
+        else:
+            run = self.session.query_writing if compiled and _writes(statement) else self.session.query
+            rows = concurrency.blocking(run, statement, parameters, on=self.session.thread)
+        # The statement that ran: on a catch-up that couldn't write, the search planned again.
+        log_statement(self.session_id, ran, start)
         if compiled:
             # A compiled statement's row is its one column, as a graph engine's record of one column is its value.
             rows = [it[RESULT] for it in rows]
@@ -72,6 +97,13 @@ class SqliteConnection(Connection):
 
     def open_cursor(self, spec: CursorSpecification[T]) -> SqliteCursor[T]:
         finalized = spec.finalized_copy("SQL")
+        if finalized.full_text_catch_up is not None:
+            # A cursor's statement isn't run by `searched`, so it would read the FTS5 table as stale as it is.
+            raise DrivineError(
+                "A full-text search that reads its index's FTS5 table catches the table up before it runs, which a "
+                "cursor doesn't: run it as a query.",
+                finalized,
+            )
         indexes = vector_indexes(self, "SQLITE", self.graph, finalized)
         statement, parameters, compiled = _compiled(finalized, self.graph, indexes)
         execute = self.session.execute_writing if compiled and _writes(statement) else self.session.execute
@@ -128,6 +160,21 @@ def _compiled(
         *([f"OFFSET {spec._skip}"] if spec._skip else []),
     ]
     return " ".join([statement.text, *paged]), spec.parameters, cypher is not None
+
+
+def _replanned(spec: QuerySpecification[T], catch_up: FullTextCatchUp) -> QuerySpecification[T]:
+    """
+    The full-text search `spec` planned with no FTS5 table, with its values: the caller's and the view's, which the
+    search planned again binds alike, and its own.
+    """
+    without = catch_up.without()
+    assert spec.statement is not None
+    replanned = copy.copy(spec)
+    replanned.statement = dataclasses.replace(spec.statement, text=without.text)
+    # A spec bound no values holds an empty list.
+    replanned.parameters = {**cast(Mapping[str, Any], spec.parameters or {}), **without.bindings}
+    replanned.full_text_catch_up = None
+    return replanned
 
 
 def _writes(statement: str) -> bool:

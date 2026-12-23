@@ -119,6 +119,62 @@ class Case:
 
 
 @dataclass(frozen=True)
+class WriteStep:
+    """
+    A step of search.yaml's `writes`: a `write`, Cypher; a `plain` write, SQL on SQLite (`{nodes}` the graph's node
+    table), as a tool other than Drivine writes the store, and Cypher on every other store; or a `search`, which gives
+    `ids`, in any order.
+    """
+
+    write: str | None = None
+    plain: Mapping[str, str] | None = None
+    search: Search | None = None
+    ids: tuple[str, ...] = ()
+
+    @staticmethod
+    def of(entries: Mapping[str, Any]) -> WriteStep:
+        _only(entries, {"write", "plain", "search", "ids", "note"}, "A step of search.yaml's writes")
+        if sum(it in entries for it in ("write", "plain", "search")) != 1:
+            raise ValueError(f"A step of search.yaml's writes is a write, a plain write or a search: {entries}")
+        if "plain" in entries:
+            _only(entries["plain"], {"sqlite", "cypher"}, "A plain write of search.yaml's writes")
+        if ("search" in entries) != ("ids" in entries):
+            raise ValueError(f"A search of search.yaml's writes gives its ids, and only a search does: {entries}")
+        return WriteStep(
+            entries.get("write"),
+            entries.get("plain"),
+            Search.of(entries["search"]) if "search" in entries else None,
+            tuple(entries.get("ids", ())),
+        )
+
+    def written(self, store: str, nodes: str) -> tuple[str, bool]:
+        """What a write step runs on `store`, and whether it is SQL: a plain write is SQLite's own, over `nodes`."""
+        if self.write is not None:
+            return self.write, False
+        assert self.plain is not None, "A search writes nothing"
+        if store == "sqlite":
+            return self.plain["sqlite"].replace("{nodes}", nodes), True
+        return self.plain["cypher"], False
+
+
+@dataclass(frozen=True)
+class Writes:
+    """
+    A full-text index kept as its nodes are written (liberation-data/drivine-cypher-spec#834): `index` made over the
+    nodes `graph` writes, then each step in order.
+    """
+
+    graph: str
+    index: Index
+    steps: tuple[WriteStep, ...]
+
+    @staticmethod
+    def of(entries: Mapping[str, Any]) -> Writes:
+        _only(entries, {"recorded", "graph", "index", "steps"}, "search.yaml's writes")
+        return Writes(entries["graph"], Index.of(entries["index"]), tuple(WriteStep.of(it) for it in entries["steps"]))
+
+
+@dataclass(frozen=True)
 class Bar:
     """
     Over the queries Neo4j gives any hit for, at least `same_top` of them have Neo4j's top hit first, and the mean of
@@ -216,6 +272,8 @@ class SearchSpec:
     """The full-text indexes made before the graph is written, on every store but `oracle`."""
     cases: tuple[Case, ...]
     ranking: Ranking
+    writes: Writes | None = None
+    """The index kept as its nodes are written, where the file's tag has it (drivine-cypher-spec#834)."""
 
     def case(self, name: str) -> Case:
         return next(it for it in self.cases if it.name == name)
@@ -224,12 +282,13 @@ class SearchSpec:
 def load() -> SearchSpec:
     """tests/cypher/search.yaml, every key of it known to the runner."""
     content = read("search.yaml")
-    _only(content, {"graph", "indexes", "cases", "ranking"}, "search.yaml")
+    _only(content, {"graph", "indexes", "cases", "writes", "ranking"}, "search.yaml")
     return SearchSpec(
         content["graph"],
         tuple(Index.of(it) for it in content["indexes"]),
         tuple(Case.of(it) for it in content["cases"]),
         Ranking.of(content["ranking"]),
+        Writes.of(content["writes"]) if "writes" in content else None,
     )
 
 
@@ -277,13 +336,7 @@ NOT_HELD: the steps (from 1), the stores or groups they are held on, and the iss
 doesn't read `today`.
 """
 
-NOT_HELD: dict[str, list[Hold]] = {
-    # Memgraph indexes only the first property of a text index over several when another text index was made before
-    # it, as search.yaml's Doc index is (memgraph/memgraph#5353, liberation-data/drivine4j#762), so drivine4j holds
-    # these. drivine-python makes a full-text index over several properties on Memgraph over the whole label (see
-    # schema_grammar's Memgraph `create_full_text`), which indexes every property, and passes them.
-    "Several properties": [Hold(_MEMGRAPH, ("memgraph",), (1, 2, 3))],
-}
+NOT_HELD: dict[str, list[Hold]] = {}
 """
 The steps search.yaml's `today` says a store fails that drivine-python passes, and why: they are checked as any other
 step is. With HELD, they are every step `today` names.

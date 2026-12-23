@@ -397,17 +397,19 @@ def search_not_installed(store: SearchStore) -> str:
 class SearchIndex:
     """
     What the library found of a full-text index, as the module's search request gives it: on Postgres whether its
-    trigram index is made, on Oracle the table its Oracle Text index is over, and on Neo4j and Memgraph the index's name
-    where it isn't the one Drivine gives it.
+    trigram index is made, on Oracle the table its Oracle Text index is over, on SQLite its FTS5 table
+    (liberation-data/drivine-cypher-spec#834), and on Neo4j and Memgraph the index's name where it isn't the one Drivine
+    gives it.
     """
 
     trigram: bool | None = None
     oracle_text: str | None = None
     name: str | None = None
+    fts5: str | None = None
 
     def written(self) -> dict[str, Any]:
         """The index as the request has it: what was found, and nothing that wasn't."""
-        found = {"trigram": self.trigram, "oracleText": self.oracle_text, "name": self.name}
+        found = {"trigram": self.trigram, "oracleText": self.oracle_text, "name": self.name, "fts5": self.fts5}
         return {key: it for key, it in found.items() if it is not None}
 
 
@@ -418,10 +420,20 @@ class SearchPlan:
     the best scoring 1, which the library joins back to its node table; on a graph engine the search's head, the
     index's `CALL` and each hit's node and score against the best. Its parameters are named `_cy_ft<n>`, which no
     caller binds.
+
+    On SQLite, where the statement reads the index's FTS5 table, `behind` and `catch_up` say how to bring the table up
+    to date with the nodes first (liberation-data/drivine-cypher-spec#834): the node table's triggers, SQL alone so that
+    a plain `sqlite3` still writes the store, only queue the nodes written. `behind` is a read that gives 1 where the
+    queue holds a node; only then are `catch_up`'s statements run, before the statement, as a statement that writes
+    takes SQLite's write lock even where it writes nothing. All three read one snapshot, in a transaction or savepoint
+    of the search's own begun before `behind` (see SqliteSession.searched). Both are absent where the statement reads
+    no FTS5 table.
     """
 
     statement: str
     parameters: dict[str, Any]
+    behind: str | None = None
+    catch_up: tuple[str, ...] = ()
 
 
 def full_text_search(
@@ -462,14 +474,20 @@ def full_text_search(
     statement = answer.get("sql") or answer.get("cypher")
     if not isinstance(statement, str):
         raise DrivineError(f"The full-text search on {store.lower()} gave no statement.")
-    return SearchPlan(statement, decoded(answer.get("parameters") or {}))
+    behind = answer.get("behind")
+    catch_up: list[str] = answer.get("catchUp") or []
+    if (behind is None) != (not catch_up):
+        # One without the other can't be run as the module means: a search that reads a table it can't catch up.
+        raise DrivineError(f"The full-text search on {store.lower()} gave a catch-up without its check, or one alone.")
+    return SearchPlan(statement, decoded(answer.get("parameters") or {}), behind, tuple(catch_up))
 
 
 def full_text_index_lookup(store: SharedStore, graph: str, label: str, properties: Sequence[str]) -> SearchPlan | None:
     """
     The statement that finds what the graph's catalog records of the full-text index on `label`'s `properties`, as the
     shared module writes it: on Postgres a row where its trigram index is made, on Oracle the table its Oracle Text
-    index is over, and no row where none is made. None on a store that keeps no record of it.
+    index is over, on SQLite its FTS5 table, and no row where none is made. None on a store that keeps no record of it,
+    as SQLite was to the module before it made an FTS5 table (liberation-data/drivine-cypher-spec#834).
     """
     answer = _search_answer(store, graph, {"searchIndex": {"label": label, "properties": list(properties)}})
     sql = answer.get("sql")

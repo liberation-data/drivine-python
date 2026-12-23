@@ -6,7 +6,9 @@ connection by `register` (see sqlite_functions.register), by the names in sqlite
 deterministic as drivine4j's. The module's own, which compare, add, order, round, match and work out temporal values
 (`drivine_equal`, `drivine_add`, `drivine_canonical`, `drivine_sort_key`, `drivine_list_order`, `drivine_round`,
 `regexp`, `drivine_regex_group`, `drivine_regexp_replace`, `drivine_temporal`, `drivine_trunc`, `drivine_to_char` …),
-come from its SQLite extension (see sqlite_extension).
+come from its SQLite extension (see sqlite_extension), as does `drivine_fts_words`, the words a full-text index's FTS5
+table holds, which no compiled statement calls but the index's catch-up before a search does (host version 10,
+liberation-data/drivine-cypher-spec#834).
 
 - `drivine_upper`, `drivine_split`, `drivine_reverse` and `drivine_uuid` are Cypher's `toUpper`, `split`, `reverse`
   and `randomUUID`;

@@ -40,11 +40,19 @@ MINIMUM_VERSION = (3, 53, 2)
 The oldest SQLite Drivine keeps a graph in: the first to write a float as text to 17 significant digits by default,
 not 15 (apsw's 3.53.0 and 3.53.1 still write 15), as compiled Cypher needs to give the floats a graph engine gives,
 each value being JSON text there. An older one also refuses a subquery in `json_each` that groups by a column of the
-row it is in, which a `CALL { … }` that aggregates may compile to (#376). apsw's wheels bundle a later one.
+row it is in, which a `CALL { … }` that aggregates may compile to (#376). apsw's wheels bundle a later one. It is past
+the floor of a full-text index's FTS5 table too, whose rows are deleted by `rowid` (`contentless_delete`, SQLite 3.43,
+liberation-data/drivine-cypher-spec#834).
 """
 
 DEFAULT_BUSY_TIMEOUT = 30_000
 """How long a connection waits for a locked file, in ms: long enough for any one save to finish."""
+
+SEARCH_SAVEPOINT = "drivine_fts_search"
+"""The savepoint a full-text search that reads its FTS5 table runs under in a caller's transaction (see searched)."""
+
+CATCH_UP_SAVEPOINT = "drivine_fts_catch_up"
+"""The savepoint a full-text index's catch-up runs under, so one turned away is undone (see SqliteSession.searched)."""
 
 LOCK_WARNING_SECONDS = 5.0
 """How long a transaction may hold the file's write lock before its end is logged as a warning."""
@@ -115,7 +123,8 @@ class SqliteSession:
             # SQLite's message, as for a folder that is not there, does not name the file.
             raise DrivineError(f"Could not open the SQLite file '{path}': {error}.") from error
         try:
-            self.connection.set_busy_timeout(int(busy_timeout))
+            self.busy_timeout = int(busy_timeout)
+            self.connection.set_busy_timeout(self.busy_timeout)
             deadline = time.monotonic() + busy_timeout / 1000
             for pragma in ("journal_mode = WAL", "foreign_keys = ON", "synchronous = NORMAL"):
                 while True:
@@ -173,6 +182,112 @@ class SqliteSession:
             raise
         return done
 
+    def searched(
+        self,
+        statement: str,
+        parameters: Mapping[str, Any] | Sequence[Any],
+        behind: str,
+        catch_up: Sequence[str],
+        without: Callable[[], tuple[str, Any]],
+    ) -> list[dict[str, Any]]:
+        """
+        The rows of a full-text search that reads its index's FTS5 table, the table caught up first, as the shared
+        module's plan asks (liberation-data/drivine-cypher-spec#834): `behind`, a read, says whether the node table's
+        triggers have queued a node the table doesn't hold yet, and only then is `catch_up` run, then the search. A
+        statement that writes takes the file's write lock even where it writes nothing, so a catch-up run before every
+        search would make each search wait on every writer.
+
+        All three read one snapshot of the file: they run in a transaction of the search's own, begun deferred before
+        `behind` is read, or, within a caller's transaction, under a savepoint of the search's own. Run apart, `behind`
+        and the search could read two states: a write that changes nothing a search reads, landing between them, has a
+        trigger take its node out of the FTS5 table and move the label's figures, and the search would miss a node
+        the write never changed. So a node written after `behind` read the file isn't found by this search, nor half
+        read; the next one finds it.
+
+        The catch-up asks for the write lock without waiting for it (a busy timeout of 0 for the catch-up alone,
+        restored after), under a savepoint of its own. Where it can't write, as the file is read-only to this connection
+        (SQLITE_READONLY) or locked by another (SQLITE_BUSY, SQLITE_LOCKED), or another connection wrote after the
+        snapshot began (SQLITE_BUSY_SNAPSHOT), the savepoint is rolled back and `without()`'s statement and values are
+        run in its place, in the same snapshot: the search planned with no FTS5 table, which reads no part of the index,
+        slower and never stale. A caller's transaction goes on as it was. Where SQLite itself ended the transaction as
+        the catch-up failed so, the search's own transaction is begun again and `without()` read in it: it reads the
+        node table alone, consistent in any one snapshot, a later one here; a caller's transaction that SQLite ended is
+        gone, and the failure is raised, so as not to hide that. Any other failure rolls the search's own transaction or
+        savepoint back, and is raised.
+        """
+        own = not self.in_transaction
+        if own:
+            self.connection.execute("BEGIN DEFERRED").close()
+            self._started = time.monotonic()
+        else:
+            self.connection.execute(f"SAVEPOINT {SEARCH_SAVEPOINT}").close()
+        try:
+            found = self._searched_in_one_snapshot(statement, parameters, behind, catch_up, without, own)
+            # Ended within the try: a COMMIT SQLite refuses, as for a deferred foreign key, leaves the transaction open.
+            if own:
+                self.commit()
+            else:
+                self.connection.execute(f"RELEASE {SEARCH_SAVEPOINT}").close()
+        except BaseException:
+            if own:
+                self.rollback()
+            elif self.connection.in_transaction:
+                # A failure SQLite rolls the whole transaction back for, as a full disk, leaves no savepoint.
+                self._undone(SEARCH_SAVEPOINT)
+            raise
+        return found
+
+    def _searched_in_one_snapshot(
+        self,
+        statement: str,
+        parameters: Mapping[str, Any] | Sequence[Any],
+        behind: str,
+        catch_up: Sequence[str],
+        without: Callable[[], tuple[str, Any]],
+        own: bool,
+    ) -> list[dict[str, Any]]:
+        """`searched`'s check, catch-up and search, in the transaction or savepoint it opened, its `own` or not."""
+        if not self._first_value(behind):
+            return self.query(statement, parameters)
+        try:
+            self._caught_up(catch_up)
+        except apsw.Error as error:
+            if not (isinstance(error, apsw.ReadOnlyError) or locked(error)):
+                raise
+            if not self.connection.in_transaction:
+                if not own:
+                    raise
+                # SQLite ended the search's own transaction: `without()` reads in a new one, which `searched` commits.
+                self.connection.execute("BEGIN DEFERRED").close()
+            logger.debug("A full-text index's catch-up couldn't write (%s); the search reads no FTS5 table.", error)
+            replanned, values = without()
+            return self.query(replanned, values)
+        return self.query(statement, parameters)
+
+    def _caught_up(self, catch_up: Sequence[str]) -> None:
+        """
+        `catch_up` run under a savepoint of its own, taking the write lock without waiting for it: undone, and raised,
+        where a statement fails. The busy timeout is the connection's own again however it ends.
+        """
+        self.connection.execute(f"SAVEPOINT {CATCH_UP_SAVEPOINT}").close()
+        try:
+            self.connection.set_busy_timeout(0)
+            try:
+                for it in catch_up:
+                    self.execute(it, {}).close()
+            finally:
+                self.connection.set_busy_timeout(self.busy_timeout)
+        except BaseException:
+            if self.connection.in_transaction:
+                self._undone(CATCH_UP_SAVEPOINT)
+            raise
+        self.connection.execute(f"RELEASE {CATCH_UP_SAVEPOINT}").close()
+
+    def _undone(self, savepoint: str) -> None:
+        """What was done since `savepoint` began undone, and the savepoint ended: the transaction it is in goes on."""
+        self.connection.execute(f"ROLLBACK TO {savepoint}").close()
+        self.connection.execute(f"RELEASE {savepoint}").close()
+
     def execute(self, statement: str, parameters: Mapping[str, Any] | Sequence[Any]) -> Rows:
         """
         Runs the statement with its values bound (see `bindable`), and gives its rows to read. A failure inside a
@@ -189,7 +304,7 @@ class SqliteSession:
         return rows(statement, found, list(itertools.islice(found.cursor, count)))
 
     def begin(self) -> None:
-        """Opens a transaction, the file's write lock taken."""
+        """Opens a transaction, the file's write lock taken, waiting for it up to the busy timeout."""
         self.connection.execute("BEGIN IMMEDIATE").close()
         self._started = time.monotonic()
 

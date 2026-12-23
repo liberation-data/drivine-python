@@ -9,7 +9,7 @@ import re
 
 from drivine.drivine_error import DrivineError
 
-STORE_LAYOUT = "drivine:19"
+STORE_LAYOUT = "drivine:21"
 """The store layout the module's statements mark a graph with, as the node table's comment names it."""
 
 STORE_LAYOUT_DOCS = f"https://drivine.org/store-layout/{STORE_LAYOUT.removeprefix('drivine:')}/"

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -22,6 +22,22 @@ class StoredFunctionCalls:
 
 
 @dataclass(frozen=True)
+class FullTextCatchUp:
+    """
+    How a SQLite full-text search that reads its index's FTS5 table brings the table up to date first, as the shared
+    module plans it (liberation-data/drivine-cypher-spec#834, SearchPlan): the connection runs `behind`, a read, and
+    only where it gives 1 runs `statements`, then the search, all three in one snapshot of the file. Where `statements`
+    can't write, on a file the connection can't write, one another connection keeps locked, or one written since the
+    snapshot began, it runs `without()` in their place, in the same snapshot: the same search planned with no FTS5
+    table, which reads no part of the index, slower and never stale (see SqliteSession.searched).
+    """
+
+    behind: str
+    statements: tuple[str, ...]
+    without: Callable[[], GraphStatement] = field(compare=False)
+
+
+@dataclass(frozen=True)
 class GraphStatement:
     """
     A statement a backend generated, and the parameters it binds.
@@ -31,10 +47,13 @@ class GraphStatement:
     bindings: Mapping[str, Any] = field(default_factory=lambda: {})
     calls: StoredFunctionCalls | None = field(default=None, kw_only=True)
     """The stored functions it calls, on Oracle, where it calls any."""
+    catch_up: FullTextCatchUp | None = field(default=None, kw_only=True)
+    """What a SQLite full-text search runs first to catch its FTS5 table up, where it reads one."""
 
     def spec(self, more: Mapping[str, Any] | None = None) -> QuerySpecification[Any]:
         spec = QuerySpecification[Any](self.text).bind({**self.bindings, **(more or {})})
         # A backend's statement reads the store's own JSON, which is in the store layout.
         spec.store_layout = True
         spec.stored_functions = self.calls
+        spec.full_text_catch_up = self.catch_up
         return spec

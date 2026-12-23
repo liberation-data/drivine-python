@@ -45,8 +45,9 @@ def sqlite_schema_grammar(graph: SqliteGraph) -> SchemaGrammar:
     - a uniqueness constraint is that index made `UNIQUE`. A node without the property reads it as null, which a unique
       index does not hold, so it is not constrained, as on the graph engines.
 
-    A vector index and a full-text index are recorded, so that a schema that declares one is applied, and nothing is
-    made for them yet: a search measures every node it may find (see SqliteSearch).
+    This grammar records a vector index and a full-text index and makes nothing for either. The index managers of a SQL
+    store don't create by it: the shared module's schema plan does (see planned_managers), and makes a full-text index's
+    FTS5 table (see SqliteSearch).
 
     What Drivine made is recorded in the graph's catalog, as on Oracle and Postgres, and read back from there: an
     index's expression does not say which label and properties it was made for. An index a record names that is no
@@ -129,7 +130,7 @@ class _SqliteSchema:
         return [self._recorded(spec, None, details)]
 
     def create_full_text(self, spec: FullTextIndexSpec) -> list[str]:
-        """Recorded and not made yet: a search reads every node of the label."""
+        """Recorded only: the shared module's schema plan makes the FTS5 table (see planned_managers)."""
         return [self._recorded(spec, None)]
 
     def conflicts(self, spec: UniquenessConstraintSpec, limit: int) -> str:

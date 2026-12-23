@@ -11,10 +11,13 @@ Oracle without them (`oracle`, scored by BM25) and with them (`oracle-text`, Ora
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Annotated, Any
 
 import pytest
 
+from drivine.backend.sqlite.sqlite_graph import SqliteGraph
+from drivine.manager.scored import Scored
 from drivine.sync import (
     DatabaseType,
     FullTextIndex,
@@ -26,11 +29,14 @@ from drivine.sync import (
     StatelessGraphObjectManager,
     full_text_index,
 )
+from drivine.sync.connection.sqlite.sqlite_connection_provider import SqliteConnectionProvider
+from drivine.sync.manager.non_transactional_persistence_manager import NonTransactionalPersistenceManager
 from tests.cypher.search_spec import (
     Case,
     Index,
     Search,
     StoreFailed,
+    Writes,
     check_case,
     check_holds,
     load,
@@ -69,11 +75,18 @@ class SpecEscapedLabel(SpecNode, labels=["It's \\label"]):
     body: Annotated[str, FullTextIndex()]
 
 
+class SpecNote(SpecNode, labels=["Note"]):
+    """A node of search.yaml's writes, which may have no body until a write gives it one."""
+
+    body: Annotated[str | None, FullTextIndex()] = None
+
+
 MODELS: dict[tuple[str, tuple[str, ...]], type[SpecNode]] = {
     ("Doc", ("body",)): SpecDoc,
     ("Paper", ("title", "body")): SpecPaper,
     ("Article", ("body",)): SpecArticle,
     ("It's \\label", ("body",)): SpecEscapedLabel,
+    ("Note", ("body",)): SpecNote,
 }
 """The model class each search of search.yaml loads: its label and the properties of its full-text index."""
 
@@ -236,6 +249,58 @@ def test_a_case_searches_only_the_indexes_it_makes_not_one_another_test_left_on_
     whole_label = runner.store.name == "memgraph"
     made = {(it.label, () if whole_label and len(it.properties) > 1 else it.properties) for it in SPEC.indexes}
     assert held == made, f"{runner.store.name} holds {held}"
+
+
+def test_a_full_text_index_is_kept_as_its_nodes_are_written(runner: Runner, tmp_path: Path) -> None:
+    """
+    search.yaml's `writes` (liberation-data/drivine-cypher-spec#834): the index made over the nodes its `graph` writes,
+    then each write and search in order, each search giving the nodes Neo4j's index gives once it has caught up. On
+    SQLite each search's scores are also those of the same search on a store made afresh, of the nodes as they then
+    stand, each under its own id, with the index made over them, to the last bit: the FTS5 table its triggers queue
+    writes for, and each search's plan catches up, is the table a rebuild makes.
+    """
+    writes = SPEC.writes
+    assert writes is not None, "search.yaml has writes from v0.68.0 (liberation-data/drivine-cypher-spec#834)"
+    runner.ready((writes.index,), graph=writes.graph)
+    for index, step in enumerate(writes.steps):
+        if step.search is None:
+            statement, sql = step.written(runner.store.name, SqliteGraph().nodes)
+            if sql:
+                runner.manager.execute(QuerySpecification(statement))
+            else:
+                runner.write(statement)
+            runner.settle()
+            continue
+        search = step.search
+        hits = runner.gom.load_matching(model(search), search.query, top_k=search.top_k, threshold=0.0)
+        where = f"search.yaml's writes, step {index + 1}, on {_id(runner.store)}: {search}"
+        assert sorted(it.value.id for it in hits) == sorted(step.ids), where
+        if runner.store.name == "sqlite":
+            assert scored(hits) == rebuilt(runner, writes, search, tmp_path / f"rebuilt-{index}.db"), where
+
+
+def scored(hits: list[Scored[SpecNode]]) -> list[tuple[str, float]]:
+    return [(it.value.id, it.score) for it in hits]
+
+
+def rebuilt(runner: Runner, writes: Writes, search: Search, path: Path) -> list[tuple[str, float]]:
+    """`search`'s hits on a SQLite file made afresh of the runner's nodes, each under its own id, its index after."""
+    nodes = SqliteGraph().nodes
+    rows = runner.manager.query(QuerySpecification(f"SELECT nid, labels, props, stamp FROM {nodes} ORDER BY nid"))
+    provider = SqliteConnectionProvider("rebuilt", str(path))
+    try:
+        fresh = NonTransactionalPersistenceManager(provider, "rebuilt")
+        for row in rows:
+            fresh.execute(
+                QuerySpecification(
+                    f"INSERT INTO {nodes} (nid, labels, props, stamp) VALUES ($nid, $labels, $props, $stamp)"
+                ).bind(row)
+            )
+        gom = StatelessGraphObjectManager(fresh)
+        gom.indexes.ensure(full_text_index(writes.index.label, writes.index.properties))
+        return scored(gom.load_matching(model(search), search.query, top_k=search.top_k, threshold=0.0))
+    finally:
+        provider.end()
 
 
 def test_the_store_ranks_the_corpus_as_closely_to_neo4j_as_its_bar_says(runner: Runner) -> None:

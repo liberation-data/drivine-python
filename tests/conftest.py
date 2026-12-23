@@ -4,8 +4,9 @@ from pathlib import Path
 
 import pytest
 
-# CI's parts of a run (--shard) and the durations they are balanced by: see tests/shards.py.
-pytest_plugins = ["tests.shards"]
+# CI's parts of a run (--shard) and the durations they are balanced by: see tests/shards.py. With Oracle, the check that
+# a run leaves no Oracle pool open: see tests/oracle_pools.py.
+pytest_plugins = ["tests.shards", "tests.oracle_pools"]
 
 # The tests run on the plugin's defaults, the latest Memgraph and FalkorDB, which a user's tests get too, so that an
 # engine release that changes what Drivine reads or writes shows up here at once. Neo4j's default is 2026.10.2 until the

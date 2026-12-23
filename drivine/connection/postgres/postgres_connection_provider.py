@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import threading
 from typing import Any
 
 from drivine import concurrency
@@ -62,6 +63,11 @@ class PostgresConnectionProvider(ConnectionProvider):
         self.graph_name = self.graph.name
         self.options = own_options(options)
         self._pool: Any = None
+        self._making_pool = threading.Lock()
+        """
+        Held while the pool is made or let go: threads of the sync API that connect at once to a provider not yet
+        connected share one pool, where each made one of its own and all but the last were left open (#662).
+        """
         self._tables = GraphTables(self.graph.ensuring)
         # The pool's answer to the store's probe of <graph>_list_text, asked once: see `_list_text_stored`.
         self._list_text: bool | None = None
@@ -159,7 +165,8 @@ class PostgresConnectionProvider(ConnectionProvider):
 
     async def end(self) -> None:
         # Cleared before waiting, so a second call made meanwhile doesn't close the pool again.
-        pool, self._pool = self._pool, None
+        with self._making_pool:
+            pool, self._pool = self._pool, None
         self._tables.forget()
         # A pool closed is a new one when it opens again: asked again.
         self._list_text = None
@@ -167,44 +174,50 @@ class PostgresConnectionProvider(ConnectionProvider):
             await pool.close()
 
     def _pool_of(self) -> Any:
-        if self._pool is None:
-            import psycopg_pool
-            from psycopg import AsyncConnection
-            from psycopg.conninfo import make_conninfo
-            from psycopg.rows import dict_row
+        """The provider's pool, made if it has none: one, however many threads ask at once (see _making_pool)."""
+        with self._making_pool:
+            if self._pool is None:
+                self._pool = self._new_pool()
+            return self._pool
 
-            startup = PostgresStartup(self.name, self.graph.name, self.options)
+    def _new_pool(self) -> Any:
+        """A new pool, not yet open, its connections opened with the startup options: `_pool_of` makes it."""
+        import psycopg_pool
+        from psycopg import AsyncConnection
+        from psycopg.conninfo import make_conninfo
+        from psycopg.rows import dict_row
 
-            class StartupConnection(AsyncConnection[Any]):
-                """A connection opened with the startup options, or without them once refused (see PostgresStartup)."""
+        startup = PostgresStartup(self.name, self.graph.name, self.options)
 
-                @classmethod
-                async def connect(cls, conninfo: str = "", **kwargs: Any) -> Any:  # pyright: ignore[reportIncompatibleMethodOverride]
-                    opening = super().connect
-                    options = startup.with_options(kwargs)
-                    if options is not None:
-                        try:
-                            return await opening(conninfo, **options)
-                        except Exception as error:
-                            if not startup.refused_by(error):
-                                raise
-                    return await opening(conninfo, **startup.without(kwargs))
+        class StartupConnection(AsyncConnection[Any]):
+            """A connection opened with the startup options, or without them once refused (see PostgresStartup)."""
 
-            conninfo = make_conninfo(
-                host=self.host,
-                port=self.port,
-                dbname=self.database,
-                user=self.user_name,
-                password=self._password,
-                connect_timeout=max(1, self.connection_timeout // 1000) if self.connection_timeout else None,
-            )
-            self._pool = psycopg_pool.AsyncConnectionPool(
-                conninfo,
-                connection_class=StartupConnection,
-                min_size=0,
-                max_size=self.pool_max,
-                max_idle=self.idle_timeout / 1000 if self.idle_timeout else 600.0,
-                kwargs={"autocommit": True, "row_factory": dict_row},
-                open=False,
-            )
-        return self._pool
+            @classmethod
+            async def connect(cls, conninfo: str = "", **kwargs: Any) -> Any:  # pyright: ignore[reportIncompatibleMethodOverride]
+                opening = super().connect
+                options = startup.with_options(kwargs)
+                if options is not None:
+                    try:
+                        return await opening(conninfo, **options)
+                    except Exception as error:
+                        if not startup.refused_by(error):
+                            raise
+                return await opening(conninfo, **startup.without(kwargs))
+
+        conninfo = make_conninfo(
+            host=self.host,
+            port=self.port,
+            dbname=self.database,
+            user=self.user_name,
+            password=self._password,
+            connect_timeout=max(1, self.connection_timeout // 1000) if self.connection_timeout else None,
+        )
+        return psycopg_pool.AsyncConnectionPool(
+            conninfo,
+            connection_class=StartupConnection,
+            min_size=0,
+            max_size=self.pool_max,
+            max_idle=self.idle_timeout / 1000 if self.idle_timeout else 600.0,
+            kwargs={"autocommit": True, "row_factory": dict_row},
+            open=False,
+        )

@@ -3,6 +3,7 @@ from __future__ import annotations
 import contextlib
 import logging
 import re
+import threading
 from typing import Any
 
 from drivine.backend.oracle.oracle_graph import DEFAULT_GRAPH, OracleGraph
@@ -91,6 +92,11 @@ class OracleConnectionProvider(ConnectionProvider):
         self.graph = OracleGraph(graph or DEFAULT_GRAPH)
         self.graph_name = self.graph.name
         self._pool: Any = None
+        self._making_pool = threading.Lock()
+        """
+        Held while the pool is made or let go: threads of the sync API that connect at once to a provider not yet
+        connected share one pool, where each made one of its own and all but the last were left open (#662).
+        """
         self._tables = GraphTables(self.graph.ensuring)
         self._cypher_refusal: str | None = None
         """Why this store runs no Cypher, found on the first connection: see oracle_refusal. None where it runs it."""
@@ -157,7 +163,8 @@ class OracleConnectionProvider(ConnectionProvider):
 
     async def end(self) -> None:
         # Cleared before waiting, so a second call made meanwhile doesn't close the pool again.
-        pool, self._pool = self._pool, None
+        with self._making_pool:
+            pool, self._pool = self._pool, None
         self._tables.forget()
         if pool is not None:
             await pool.close(force=True)
@@ -212,36 +219,42 @@ class OracleConnectionProvider(ConnectionProvider):
         return [*module, *([NO_ADAPTIVE_PLANS] if self.sets_no_adaptive_plans else [])]
 
     def _pool_of(self) -> Any:
-        if self._pool is None:
-            import oracledb
+        """The provider's pool, made if it has none: one, however many threads ask at once (see _making_pool)."""
+        with self._making_pool:
+            if self._pool is None:
+                self._pool = self._new_pool()
+            return self._pool
 
-            pool: Any = None
+    def _new_pool(self) -> Any:
+        """A new pool, of sessions each set as session_statements says: `_pool_of` makes it, under its lock."""
+        import oracledb
 
-            statements = self.session_statements()
+        pool: Any = None
 
-            async def set_up(connection: Any, _requested_tag: str | None) -> None:
-                """
-                Sets a session the pool opens, before any other statement runs in it: see session_statements. One that
-                can't be set is dropped from the pool and its error raised from `acquire`, rather than given out unset:
-                python-oracledb keeps a session whose callback failed counted as out, and an async pool at its size
-                then waits for it for ever (oracle/python-oracledb#626).
-                """
-                try:
-                    for statement in statements:
-                        await self._run(connection, statement)
-                except BaseException:
-                    with contextlib.suppress(Exception):
-                        await pool.drop(connection)
-                    raise
+        statements = self.session_statements()
 
-            pool = oracledb.create_pool_async(
-                user=self.user_name,
-                password=self._password,
-                dsn=self.connect_string,
-                min=0,
-                max=self.pool_max,
-                tcp_connect_timeout=self.connection_timeout / 1000 if self.connection_timeout else None,
-                session_callback=set_up if statements else None,
-            )
-            self._pool = pool
-        return self._pool
+        async def set_up(connection: Any, _requested_tag: str | None) -> None:
+            """
+            Sets a session the pool opens, before any other statement runs in it: see session_statements. One that
+            can't be set is dropped from the pool and its error raised from `acquire`, rather than given out unset:
+            python-oracledb keeps a session whose callback failed counted as out, and an async pool at its size
+            then waits for it for ever (oracle/python-oracledb#626).
+            """
+            try:
+                for statement in statements:
+                    await self._run(connection, statement)
+            except BaseException:
+                with contextlib.suppress(Exception):
+                    await pool.drop(connection)
+                raise
+
+        pool = oracledb.create_pool_async(
+            user=self.user_name,
+            password=self._password,
+            dsn=self.connect_string,
+            min=0,
+            max=self.pool_max,
+            tcp_connect_timeout=self.connection_timeout / 1000 if self.connection_timeout else None,
+            session_callback=set_up if statements else None,
+        )
+        return pool

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import threading
 from typing import Any
 
 from neo4j import AsyncDriver, AsyncGraphDatabase, Auth, TrustSystemCAs
@@ -34,20 +35,27 @@ class Neo4jConnectionProvider(ConnectionProvider):
         self.database = database
         self.config = config or {}
         self._driver: AsyncDriver | None = None
+        self._making_driver = threading.Lock()
+        """
+        Held while the driver is made or let go: threads of the sync API that connect at once to a provider not yet
+        connected share one driver, where each made one of its own and all but the last were left open (#662).
+        """
 
     @property
     def driver(self) -> AsyncDriver:
-        if self._driver is None:
-            self._driver = AsyncGraphDatabase.driver(self.uri, auth=self._auth, **self.config)  # pyright: ignore[reportUnknownMemberType]
-        return self._driver
+        with self._making_driver:
+            if self._driver is None:
+                self._driver = AsyncGraphDatabase.driver(self.uri, auth=self._auth, **self.config)  # pyright: ignore[reportUnknownMemberType]
+            return self._driver
 
     async def connect(self) -> Connection:
         session = self.driver.session(database=self.database)  # pyright: ignore[reportUnknownMemberType]
         return Neo4jConnection(session, short_id(), engine=self.type)
 
     async def end(self) -> None:
-        if self._driver is not None:
+        with self._making_driver:
             driver, self._driver = self._driver, None
+        if driver is not None:
             await driver.close()
 
 

@@ -18,6 +18,7 @@ from drivine.query.statement import cypher_statement
 from drivine.sync import DatabaseType, PersistenceManager, QuerySpecification
 from tests.cypher.cypher_spec import (
     HELD_FAILURES,
+    SCORED,
     Case,
     check_rows,
     expanded,
@@ -27,6 +28,7 @@ from tests.cypher.cypher_spec import (
     load,
     may_pass,
     skipped_for,
+    whole_floats_for,
 )
 
 NAMES = {
@@ -78,7 +80,8 @@ def run(pm: PersistenceManager, file: str, case: Case) -> None:
     """
     Each step of the case of the spec file that runs on the store, in turn: its rows checked, or its failure. A step
     held on the store (`HELD`) must fail, until its port lands, unless it may pass there too; one skipped on it skips
-    the rest of the case.
+    the rest of the case. One held where the store gives a whole float as an integer (`Hold.whole_floats`) is checked
+    with each such integer read as the float, and must give one, so the steps after it are checked too.
     """
     store = NAMES[pm.type]
     for index, step in enumerate(case.steps):
@@ -87,12 +90,17 @@ def run(pm: PersistenceManager, file: str, case: Case) -> None:
         skipped = skipped_for(file, case, index, store)
         if skipped is not None:
             pytest.skip(f"{case.name}, step {index + 1}, is skipped on {store} for liberation-data/{skipped}")
+        whole = whole_floats_for(file, case, index, store)
+        if whole is not None:
+            if not check(pm, case, index, store, file, whole_floats=True):
+                pytest.fail(held_passes(file, case, index, store, whole))
+            continue
         issue = held_for(file, case, index, store)
         if issue is None:
-            check(pm, case, index, store)
+            check(pm, case, index, store, file)
             continue
         try:
-            check(pm, case, index, store)
+            check(pm, case, index, store, file)
         except HELD_FAILURES:
             # Held, as liberation-data/drivine-python#<issue> has it.
             continue
@@ -100,8 +108,12 @@ def run(pm: PersistenceManager, file: str, case: Case) -> None:
             pytest.fail(held_passes(file, case, index, store, issue))
 
 
-def check(pm: PersistenceManager, case: Case, index: int, store: str) -> None:
-    """The step at `index` of the case run on the store: its rows checked, or its failure."""
+def check(pm: PersistenceManager, case: Case, index: int, store: str, file: str, whole_floats: bool = False) -> int:
+    """
+    The step at `index` of the case of the spec file run on the store: its rows checked, as the file's are compared
+    (see `check_rows`), or its failure. Returns how many integers were read as the floats the step expects, where
+    `whole_floats`.
+    """
     step = case.steps[index]
     where = f"{case.name}, step {index + 1}, on {store}: {step.cypher.strip()}"
     parameters = expanded(step.parameters)
@@ -109,8 +121,9 @@ def check(pm: PersistenceManager, case: Case, index: int, store: str) -> None:
         with pytest.raises(Exception) as failed:  # noqa: PT011
             query(pm, step.cypher, parameters)
         assert failure_matches(step, failed.value), f"{where}\nexpected: {step.error}\nactual:   {failed.value}"
-        return
-    check_rows(step, query(pm, step.cypher, parameters), where)
+        return 0
+    rows = query(pm, step.cypher, parameters)
+    return check_rows(step, rows, where, scored=file in SCORED, whole_floats=whole_floats)
 
 
 @pytest.mark.parametrize("case", QUERIES.cases, ids=[it.name for it in QUERIES.cases])

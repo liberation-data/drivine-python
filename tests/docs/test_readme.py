@@ -80,3 +80,15 @@ def test_cypher_on_a_relational_database_runs_as_written(on_postgres: None, caps
         assert capsys.readouterr().out == "[{'name': 'Grace', 'since': 2024}]\n"
     finally:
         delete("p1", "p2")
+
+
+def test_rag_in_one_sqlite_file_runs_as_written(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys):
+    # The page's blocks, run in order, make one program over a file of its own in the working directory, rag.db. What
+    # it prints is what the page says it prints; tests/integration/sqlite/test_sqlite_rag.py checks the flow closer.
+    (page,) = [it for it in DOCS.glob("[0-9][0-9]-*.md") if it.read_text().startswith("## RAG in one SQLite file\n")]
+    (printed,) = re.findall(r"It prints:\n\n```\n(.*?)```", page.read_text(), re.S)
+    monkeypatch.chdir(tmp_path)
+    run("".join(samples("RAG in one SQLite file")))
+    assert capsys.readouterr().out == printed
+    # And nothing but the one file, with SQLite's log of it while it is open.
+    assert {it.name for it in tmp_path.iterdir()} <= {"rag.db", "rag.db-wal", "rag.db-shm"}

@@ -370,6 +370,30 @@ def test_a_connection_asked_of_a_pool_as_it_closes_raises_drivine_error(
     assert isinstance(raised.value.__cause__, RuntimeError)
 
 
+def test_a_neo4j_session_given_by_a_driver_as_it_closes_is_closed_and_not_given_out(monkeypatch: pytest.MonkeyPatch):
+    # neo4j's driver marks itself closed only once its pool has closed: a session asked of it meanwhile is given, and
+    # would open a connection into a pool that nothing closes again.
+    provider, get, _ = neo4j(monkeypatch)
+    driver = get()
+    sessions: list[Any] = []
+
+    class Session:
+        closed = False
+
+        def close(self) -> None:
+            self.closed = True
+
+    def session(*_: Any, **__: Any) -> Session:
+        provider.close()
+        sessions.append(Session())
+        return sessions[-1]
+
+    driver.session = session
+    with pytest.raises(DrivineError, match=CLOSED):
+        provider.connect()
+    assert [it.closed for it in sessions] == [True]
+
+
 @pytest.mark.parametrize("store", ASYNC_STORES, ids=IDS)
 async def test_a_closed_async_provider_closes_what_it_made_and_refuses_a_connection_making_nothing(
     store: Store, monkeypatch: pytest.MonkeyPatch

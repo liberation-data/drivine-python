@@ -73,6 +73,11 @@ class Neo4jConnectionProvider(ConnectionProvider):
             if self._closed:
                 raise closed_error(self) from error
             raise
+        if self._closed:
+            # The driver gives a session while it closes, marking itself closed only once its pool is: one made then
+            # would open a connection the closed driver never closes. It has none yet, as a session connects lazily.
+            await session.close()
+            raise closed_error(self)
         return Neo4jConnection(session, short_id(), engine=self.type)
 
     async def end(self) -> None:

@@ -29,7 +29,6 @@ from drivine.backend.sqlite import exact_json
 from drivine.backend.sqlite.sqlite_backend import SqliteBackend
 from drivine.backend.sqlite.sqlite_functions import (
     _delete,
-    _lower,
     _Patterns,
     _Similarity,
     register,
@@ -242,12 +241,22 @@ class TestTheSchemaGrammar:
 
 
 class TestTheFunctions:
-    def test_lower_lowers_as_javas_root_locale_does(self):
-        assert _lower("\u0130") == "i\u0307"
-        assert _lower("\u1e9e") == "\u00df"
-        assert _lower("\u03a3\u0391\u03a3") == "\u03c3\u03b1\u03c2"
-        assert _lower("\u0391\u03a3.") == "\u03b1\u03c2."
-        assert _lower(None) is None
+    def test_lower_is_the_modules_and_lowers_as_javas_root_locale_does(self):
+        # The shared module's drivine_lower (liberation-data/drivine-cypher-spec#916), which nothing here registers
+        # over: U+A7CB, which Python 3.14's str.lower() lowers, it leaves as Java does.
+        connection = apsw.Connection(":memory:")
+        register(connection)
+
+        def lower(text: str | None) -> object:
+            return connection.execute("SELECT drivine_lower(?)", (text,)).fetchall()[0][0]
+
+        assert lower("\u0130") == "i\u0307"
+        assert lower("\u1e9e") == "\u00df"
+        assert lower("\u03a3\u0391\u03a3") == "\u03c3\u03b1\u03c2"
+        assert lower("\u0391\u03a3.") == "\u03b1\u03c2."
+        assert lower("\ua7cb") == "\ua7cb"
+        assert lower(None) is None
+        connection.close()
 
     def test_similarity_scores_as_the_graph_engines_do_and_refuses_what_is_not_a_vector_of_the_size(self):
         similarity = _Similarity()

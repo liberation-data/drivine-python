@@ -31,7 +31,7 @@ from tests.unit.test_postgres_non_finite import AsyncCursor, Client, SyncClient,
 
 def test_links_the_page_of_the_store_layout_the_modules_statements_mark_a_graph_with():
     # The module marks a Postgres graph's node table with the layout: the link follows it when the module moves on.
-    assert STORE_LAYOUT_DOCS == "https://drivine.org/store-layout/21/"
+    assert STORE_LAYOUT_DOCS == "https://drivine.org/store-layout/22/"
     assert f"COMMENT ON TABLE drivine_node IS '{STORE_LAYOUT}'" in (store_statements("postgres", "drivine").ddl or [])
 
 
@@ -41,7 +41,7 @@ def test_postgres_undefined_function_naming_the_graphs_list_text_says_to_ensure_
     assert missing is not None
     assert str(missing) == (
         "The graph 'g' needs ensuring by a user with DDL rights: its function g_list_text, which toString() of a list "
-        "calls, is missing (it came with the store layout drivine:17) - see https://drivine.org/store-layout/21/"
+        "calls, is missing (it came with the store layout drivine:17) - see https://drivine.org/store-layout/22/"
     )
 
 
@@ -52,7 +52,7 @@ def test_postgres_undefined_function_naming_the_graphs_text_float_says_to_ensure
     assert missing is not None
     assert str(missing) == (
         "The graph 'g' needs ensuring by a user with DDL rights: its function g_to_float, which toFloat() of a text "
-        "calls, is missing (it came with the store layout drivine:18) - see https://drivine.org/store-layout/21/"
+        "calls, is missing (it came with the store layout drivine:18) - see https://drivine.org/store-layout/22/"
     )
 
 
@@ -159,7 +159,7 @@ async def test_a_postgres_connection_says_to_ensure_the_graph_where_a_compiled_s
         if not sync:
             await ran
 
-    with pytest.raises(DrivineError, match="store-layout/21") as failed:
+    with pytest.raises(DrivineError, match="store-layout/22") as failed:
         await run(Statement("RETURN toString([1])", "CYPHER"))
     assert isinstance(failed.value.__cause__, psycopg.errors.UndefinedFunction)
     # The object manager's own statement, a query DSL order by div() calling the text's float, says so too.
@@ -168,7 +168,7 @@ async def test_a_postgres_connection_says_to_ensure_the_graph_where_a_compiled_s
     assert str(failed.value) == (
         f"The graph '{DEFAULT_GRAPH}' needs ensuring by a user with DDL rights: its function {DEFAULT_GRAPH}_to_float, "
         "which toFloat() of a text calls, is missing (it came with the store layout drivine:18) - see "
-        "https://drivine.org/store-layout/21/"
+        "https://drivine.org/store-layout/22/"
     )
     with pytest.raises(psycopg.errors.UndefinedFunction):
         await run(Statement(f"SELECT {DEFAULT_GRAPH}_list_text('[]')", "SQL"))

@@ -11,7 +11,10 @@ drivine4j's `SqliteFunctions`, function for function, so a statement either libr
 - `drivine_similarity` scores an embedding against a vector.
 - `drivine_regexp_count` counts the matches of a regular expression. SQLite's `REGEXP` operator is the shared
   module's, from its extension (see sqlite_extension).
-- `drivine_lower` lowers text as Unicode does.
+
+`drivine_lower`, which lowers text as Java's `toLowerCase(Locale.ROOT)` and Neo4j's `toLower()` do, is the shared
+module's (liberation-data/drivine-cypher-spec#916): the lowercased copies are lowered by it, as compiled Cypher, a
+lookup and a full-text search lower what they compare a copy with.
 
 Compiled Cypher calls the rest, for what Cypher does with its values, JSON text each, that SQLite does not: see
 sqlite_cypher_functions.
@@ -57,7 +60,6 @@ def register(connection: apsw.Connection) -> None:
     add(sqlite_graph.LOWER_COPIES, partial(_lower_copies, connection), 4)
     add(sqlite_graph.SIMILARITY, similarity.score, 3, deterministic=True)
     add(sqlite_graph.REGEXP_COUNT, patterns.count, 2, deterministic=True)
-    add(sqlite_graph.LOWER, _lower, 1, deterministic=True)
     sqlite_cypher_functions.register(connection)
 
 
@@ -131,8 +133,8 @@ def _lower_copies(
     """
     `drivine_lower_copies(graph, label, property, batch)`: writes the lowercased copy of `property` (see lower_copies)
     on at most `batch` nodes of `label` whose copy is not the property lowercased, removes it from those whose property
-    has no value, and gives how many nodes it wrote. The copy is lowercased by `drivine_lower`, as a lookup lowercases
-    what it compares the copy with.
+    has no value, and gives how many nodes it wrote. The copy is lowercased by the module's `drivine_lower`, as a lookup
+    lowercases what it compares the copy with.
     """
     if graph is None or label is None or property is None:
         raise ValueError("drivine_lower_copies names a graph, a label and a property.")
@@ -156,14 +158,6 @@ def _lower_copies(
         (batch if batch is not None else 0,),
     ).close()
     return connection.changes()
-
-
-def _lower(text: str | None) -> str | None:
-    """
-    `drivine_lower(text)`: the text in lower case, as Unicode lowers it. SQLite's own `lower` lowers only ASCII, and a
-    search or a comparison that ignores case lowers what it is given as the application does.
-    """
-    return None if text is None else str(text).lower()
 
 
 class _Patterns(Patterns):

@@ -151,3 +151,43 @@ def test_a_dollar_named_propertys_copy_is_named_for_the_users_name_in_a_save_and
     assert filled == 1
     assert props("p2")["__drivine.lower.$mail"] == "bob@x"
     assert [it for it in props("p1") if it.startswith("__drivine.lower.")] == ["__drivine.lower.$mail"]
+
+
+def test_a_copy_is_lowered_by_the_modules_drivine_lower_in_a_save_a_patch_and_the_fill(db: apsw.Connection):
+    # The module's drivine_lower lowers as Java's toLowerCase(Locale.ROOT) and Neo4j's toLower() do, as compiled
+    # Cypher and a lookup lower what they compare a copy with (liberation-data/drivine-cypher-spec#916). U+A7CB is a
+    # capital Python 3.14's Unicode lowers and the module's leaves as it is: a copy lowered by str.lower() would differ.
+    capital = "\ua7cb"
+    [(module,)] = db.execute("SELECT drivine_lower(?)", (f"{capital}İΑΣ",)).fetchall()
+    assert module == f"{capital}i\u0307ας"
+    plan = WritePlan("sqlite")
+    shape = plan.shape(["Person"], "id")
+    plan.node(
+        shape,
+        "id",
+        "p1",
+        stored_key("p1", "sqlite"),
+        ["Person"],
+        NodeWrites(set={"mail": f"{capital}İΑΣ"}, lower=["mail"]),
+    )
+    plan.node(shape, "id", "p2", stored_key("p2", "sqlite"), ["Person"], NodeWrites(set={"mail": f"A{capital}"}))
+    written(db, plan)
+
+    def copy(id: str) -> Any:
+        [(held,)] = db.execute(f"SELECT props FROM {GRAPH.nodes} WHERE props ->> '$.id' = ?", (id,)).fetchall()
+        return json.loads(str(held)).get("__drivine.lower.mail")
+
+    assert copy("p1") == module
+    patch = WritePlan("sqlite")
+    patch.node(
+        patch.shape(["Person"], "id"),
+        "id",
+        "p1",
+        stored_key("p1", "sqlite"),
+        ["Person"],
+        NodeWrites(set={"mail": f"B{capital}"}, lower=["mail"]),
+    )
+    written(db, patch)
+    assert copy("p1") == f"b{capital}"
+    [(filled,)] = db.execute("SELECT drivine_lower_copies(?, 'Person', 'mail', 100)", (GRAPH.name,)).fetchall()
+    assert filled == 1 and copy("p2") == f"a{capital}"

@@ -143,6 +143,10 @@ class OraclePool:
     async def release(self, _: Any) -> None:
         self.out -= 1
 
+    @property
+    def busy(self) -> int:
+        return self.out
+
     async def close(self, force: bool = False) -> None:
         pass
 
@@ -184,7 +188,8 @@ async def test_a_connection_whose_tables_could_not_be_made_goes_back_and_the_nex
 async def test_a_pool_made_after_end_makes_the_tables_again(make: Any):
     provider, statements = make()
     pool = provider._pool
-    await provider.connect()
+    # Given back first: an Oracle pool with a connection out is closed only once it is back, or the grace ran out.
+    await (await provider.connect()).release()
     await provider.end()
     provider._pool = pool
     await provider.connect()

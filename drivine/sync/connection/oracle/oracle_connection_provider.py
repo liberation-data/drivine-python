@@ -5,14 +5,17 @@ from __future__ import annotations
 import contextlib
 import logging
 import re
+import threading
+import time
 from typing import Any
 
 from drivine.backend.oracle.oracle_graph import DEFAULT_GRAPH, OracleGraph
 from drivine.backend.sql.store_layout import stamping
 from drivine.backend.store_statements import store_statements
 from drivine.connection.database_type import DatabaseType
+from drivine.sync.concurrency import sleep
 from drivine.sync.connection.connection import Connection
-from drivine.sync.connection.connection_provider import ConnectionProvider
+from drivine.sync.connection.connection_provider import ConnectionProvider, closed_error
 from drivine.sync.connection.graph_tables import GraphTables, judge
 from drivine.sync.connection.oracle.oracle_connection import OracleConnection
 from drivine.sync.manager.contention import ddl_deadlocked, when_not_contended
@@ -39,6 +42,39 @@ def oracle_refusal(version: Any) -> str | None:
         f"Upgrade, or use an Oracle Free image {ORACLE_MAJOR}.{ORACLE_MINOR} or newer. Plain SQL over this provider "
         "still runs; Cypher does not."
     )
+
+
+DRAIN_GRACE = 5.0
+"""
+How long, in seconds, `end` and `close` wait for the connections out of the pool they let go of to come back before they
+close it. python-oracledb's forced close, made while other threads still ran statements on the pool's sessions, took
+those sessions from under them: a connection given back after had python-oracledb's `ValueError` ("list.remove(x): x not
+in list") raised from its release, and once the interpreter crashed, a statement running on a session the close was
+tearing down (#665). Waited for, the statements finish, the connections come back, and the pool closes without force; a
+connection asked for meanwhile comes from the next pool, or after `close` is refused (see _acquired). A statement is
+normally done in well under a second: one still running after the grace is cut short, the pool forced closed, with a
+warning that says how many connections were still out. Nothing out, nothing is waited for: `end` between test suites
+stays quick. A connection the caller of `end` or `close` holds itself is waited for too, the whole grace: give it back
+first.
+"""
+
+DRAIN_POLL = 0.01
+"""How often, in seconds, `end` and `close` look again whether the pool they let go of has its connections back."""
+
+POOL_NOT_OPEN = "DPY-1002"
+"""
+python-oracledb's error of a pool closed, as a connection is given back to, or asked of, one `end` or `close` closed.
+"""
+
+POOL_HAS_BUSY_CONNECTIONS = "DPY-1005"
+"""python-oracledb's refusal to close a pool, without force, that has connections out or a request waiting for one."""
+
+
+def _driver_code(error: BaseException) -> str | None:
+    """The code python-oracledb gives `error`, its `full_code` ("DPY-1005"); None for an error of another kind."""
+    detail = error.args[0] if error.args else None
+    code = getattr(detail, "full_code", None)
+    return code if isinstance(code, str) else None
 
 
 NO_ADAPTIVE_PLANS = "ALTER SESSION SET OPTIMIZER_ADAPTIVE_PLANS = FALSE"
@@ -93,6 +129,16 @@ class OracleConnectionProvider(ConnectionProvider):
         self.graph = OracleGraph(graph or DEFAULT_GRAPH)
         self.graph_name = self.graph.name
         self._pool: Any = None
+        self._making_pool = threading.Lock()
+        """
+        Held while the pool is made or let go: threads of the sync API that connect at once to a provider not yet
+        connected share one pool, where each made one of its own and all but the last were left open (#662).
+        """
+        self._closed = False
+        """
+        Whether `close` has let the provider go: it makes no pool after, where `end` lets the next connection
+        make one.
+        """
         self._tables = GraphTables(self.graph.ensuring)
         self._cypher_refusal: str | None = None
         """Why this store runs no Cypher, found on the first connection: see oracle_refusal. None where it runs it."""
@@ -101,13 +147,12 @@ class OracleConnectionProvider(ConnectionProvider):
         """
         A connection, the graph's tables made first if this is the pool's first (schema statements commit on their own).
         """
-        pool = self._pool_of()
-        connection = pool.acquire()
+        pool, connection = self._acquired()
         try:
             self._tables.ensure(lambda statement: self._ensure(connection, statement))
             return self._connection(pool, connection)
         except BaseException:
-            pool.release(connection)
+            self._give_back(pool, connection)
             raise
 
     def connect_unjudged(self) -> Connection:
@@ -115,13 +160,12 @@ class OracleConnectionProvider(ConnectionProvider):
         A connection that neither makes the graph's tables nor judges its store layout, as `connect` does first: what a
         store layout migration runs on, as the graph it migrates is one `connect` refuses (see StoreLayoutMigration).
         """
-        pool = self._pool_of()
-        connection = pool.acquire()
+        pool, connection = self._acquired()
         try:
             self._check_version(connection)
             return self._connection(pool, connection)
         except BaseException:
-            pool.release(connection)
+            self._give_back(pool, connection)
             raise
 
     def prepare_unjudged(self, connection: Connection) -> None:
@@ -148,9 +192,13 @@ class OracleConnectionProvider(ConnectionProvider):
         cursor.execute("SELECT SYS_CONTEXT('USERENV', 'SID') FROM dual")
         row = cursor.fetchone()
         cursor.close()
+
+        def give_back(it: Any) -> None:
+            self._give_back(pool, it)
+
         return OracleConnection(
             connection,
-            pool.release,
+            give_back,
             f"oracle.{row[0] if row else '?'}",
             self.graph.name,
             f"{self.connect_string}|{self.user_name or ''}",
@@ -158,11 +206,82 @@ class OracleConnectionProvider(ConnectionProvider):
         )
 
     def end(self) -> None:
-        # Cleared before waiting, so a second call made meanwhile doesn't close the pool again.
-        pool, self._pool = self._pool, None
+        self._let_go(closing=False)
+
+    def close(self) -> None:
+        """
+        Closes the pool, as `end` does, and makes no pool after: a connection asked for then raises DrivineError, where
+        after `end` it would make a pool that nothing closed. A connection that read the pool just before is refused by
+        the pool, which is closed, and raises DrivineError too (see _acquired).
+        """
+        self._let_go(closing=True)
+
+    def _let_go(self, closing: bool) -> None:
+        # Cleared before waiting, so a second call made meanwhile doesn't close the pool again, and no connection is
+        # asked of it after.
+        with self._making_pool:
+            self._closed = self._closed or closing
+            pool, self._pool = self._pool, None
         self._tables.forget()
         if pool is not None:
-            pool.close(force=True)
+            self._drain(pool)
+
+    def _drain(self, pool: Any) -> None:
+        """
+        Closes `pool`, one `_let_go` let go of, once the connections out of it are back: without force, as soon as none
+        is out, and forced, with a warning, if some are still out after DRAIN_GRACE. A connection taken from it in the
+        meantime, by a thread that read the pool just before it was let go of, is waited for too. A wait cut short, the
+        task cancelled or the thread interrupted, closes the pool by force before it raises: the provider has let go of
+        it, and nothing else would close it.
+        """
+        deadline = time.monotonic() + DRAIN_GRACE
+        try:
+            while True:
+                if pool.busy == 0:
+                    try:
+                        pool.close(force=False)
+                        return
+                    except Exception as error:
+                        # A connection was taken, or is being waited for, since: waited for, as the rest are.
+                        if _driver_code(error) != POOL_HAS_BUSY_CONNECTIONS:
+                            raise
+                if time.monotonic() >= deadline:
+                    break
+                sleep(DRAIN_POLL)
+        except BaseException:
+            with contextlib.suppress(Exception):
+                pool.close(force=True)
+            raise
+        logger.warning(
+            "ORACLE database '%s': %d connection(s) still out of the pool %.1f s after it was let go of; closing it "
+            "by force, which ends the statements they run.",
+            self.name,
+            pool.busy,
+            DRAIN_GRACE,
+        )
+        pool.close(force=True)
+
+    def _give_back(self, pool: Any, connection: Any) -> None:
+        """
+        Gives `connection` back to `pool`, the one it came from. One given back to a pool that `end` or `close` let go
+        of and has closed, by force where its grace ran out, is refused by python-oracledb, closed (DPY-1002), or,
+        given back as the close took its session, with a bare `ValueError` (#665): the pool closed its session, and
+        there is nothing left to give back. It is closed here, quietly, rather than the error raised from a query that
+        had its answer. A release that fails for another reason, or to a pool still the provider's, raises.
+        """
+        try:
+            pool.release(connection)
+        except Exception as error:
+            let_go = self._pool is not pool
+            if not let_go or not (isinstance(error, ValueError) or _driver_code(error) == POOL_NOT_OPEN):
+                raise
+            logger.debug(
+                "Oracle connection given back to a pool of '%s' already closed; closing it instead.",
+                self.name,
+                exc_info=True,
+            )
+            with contextlib.suppress(Exception):
+                connection.close()
 
     def _ensure(self, connection: Any, statement: str) -> None:
         """
@@ -213,37 +332,71 @@ class OracleConnectionProvider(ConnectionProvider):
         module = store_statements("oracle", self.graph.name).session or []
         return [*module, *([NO_ADAPTIVE_PLANS] if self.sets_no_adaptive_plans else [])]
 
+    def _acquired(self) -> tuple[Any, Any]:
+        """
+        The provider's pool, and a connection from it. One asked of a pool that `end` or `close` let go of and closed
+        as it asked, refused by the pool (DPY-1002), is asked again: of the next pool after `end`, and after `close`
+        refused with DrivineError, as one asked for after is, not python-oracledb's error of a closed pool. Asked again
+        only for a pool let go of, so each try needs another `end`. Any other error of one asked for as the provider
+        closes is DrivineError too.
+        """
+        pool = self._pool_of()
+        try:
+            return pool, pool.acquire()
+        except Exception as error:
+            if self._pool is not pool and _driver_code(error) == POOL_NOT_OPEN:
+                return self._acquired()
+            if self._closed:
+                raise closed_error(self) from error
+            raise
+
     def _pool_of(self) -> Any:
-        if self._pool is None:
-            import oracledb
+        """
+        The provider's pool, made if it has none: one, however many threads ask at once (see _making_pool). Once the
+        provider is closed, it makes none, and raises DrivineError.
+        """
+        # Read first without the lock, which only making it needs: every connection asks, and the pool, once made, is
+        # read whole (a single attribute's read is atomic). Asked again under the lock, if another thread made it.
+        pool = self._pool
+        if pool is not None:
+            return pool
+        with self._making_pool:
+            if self._pool is None:
+                if self._closed:
+                    raise closed_error(self)
+                self._pool = self._new_pool()
+            return self._pool
 
-            pool: Any = None
+    def _new_pool(self) -> Any:
+        """A new pool, of sessions each set as session_statements says: `_pool_of` makes it, under its lock."""
+        import oracledb
 
-            statements = self.session_statements()
+        pool: Any = None
 
-            def set_up(connection: Any, _requested_tag: str | None) -> None:
-                """
-                Sets a session the pool opens, before any other statement runs in it: see session_statements. One that
-                can't be set is dropped from the pool and its error raised from `acquire`, rather than given out unset:
-                python-oracledb keeps a session whose callback failed counted as out, and an async pool at its size
-                then waits for it for ever (oracle/python-oracledb#626).
-                """
-                try:
-                    for statement in statements:
-                        self._run(connection, statement)
-                except BaseException:
-                    with contextlib.suppress(Exception):
-                        pool.drop(connection)
-                    raise
+        statements = self.session_statements()
 
-            pool = oracledb.create_pool(
-                user=self.user_name,
-                password=self._password,
-                dsn=self.connect_string,
-                min=0,
-                max=self.pool_max,
-                tcp_connect_timeout=self.connection_timeout / 1000 if self.connection_timeout else None,
-                session_callback=set_up if statements else None,
-            )
-            self._pool = pool
-        return self._pool
+        def set_up(connection: Any, _requested_tag: str | None) -> None:
+            """
+            Sets a session the pool opens, before any other statement runs in it: see session_statements. One that
+            can't be set is dropped from the pool and its error raised from `acquire`, rather than given out unset:
+            python-oracledb keeps a session whose callback failed counted as out, and an async pool at its size
+            then waits for it for ever (oracle/python-oracledb#626).
+            """
+            try:
+                for statement in statements:
+                    self._run(connection, statement)
+            except BaseException:
+                with contextlib.suppress(Exception):
+                    pool.drop(connection)
+                raise
+
+        pool = oracledb.create_pool(
+            user=self.user_name,
+            password=self._password,
+            dsn=self.connect_string,
+            min=0,
+            max=self.pool_max,
+            tcp_connect_timeout=self.connection_timeout / 1000 if self.connection_timeout else None,
+            session_callback=set_up if statements else None,
+        )
+        return pool

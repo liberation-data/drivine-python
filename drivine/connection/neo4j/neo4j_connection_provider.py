@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+import threading
 from typing import Any
 
 from neo4j import AsyncDriver, AsyncGraphDatabase, Auth, TrustSystemCAs
 
 from drivine.connection.connection import Connection
-from drivine.connection.connection_provider import ConnectionProvider
+from drivine.connection.connection_provider import ConnectionProvider, closed_error
 from drivine.connection.database_type import DatabaseType
 from drivine.connection.neo4j.neo4j_connection import Neo4jConnection
 from drivine.utils.short_id import short_id
@@ -34,20 +35,67 @@ class Neo4jConnectionProvider(ConnectionProvider):
         self.database = database
         self.config = config or {}
         self._driver: AsyncDriver | None = None
+        self._making_driver = threading.Lock()
+        """
+        Held while the driver is made or let go: threads of the sync API that connect at once to a provider not yet
+        connected share one driver, where each made one of its own and all but the last were left open (#662).
+        """
+        self._closed = False
+        """
+        Whether `close` has let the provider go: it makes no driver after, where `end` lets the next connection
+        make one.
+        """
 
     @property
     def driver(self) -> AsyncDriver:
-        if self._driver is None:
-            self._driver = AsyncGraphDatabase.driver(self.uri, auth=self._auth, **self.config)  # pyright: ignore[reportUnknownMemberType]
-        return self._driver
+        """
+        The provider's driver, made if it has none. Once the provider is closed, it makes none, and raises
+        DrivineError.
+        """
+        # Read first without the lock, which only making it needs: every connection asks, and the driver, once made, is
+        # read whole (a single attribute's read is atomic). Asked again under the lock, if another thread made it.
+        driver = self._driver
+        if driver is not None:
+            return driver
+        with self._making_driver:
+            if self._driver is None:
+                if self._closed:
+                    raise closed_error(self)
+                self._driver = AsyncGraphDatabase.driver(self.uri, auth=self._auth, **self.config)  # pyright: ignore[reportUnknownMemberType]
+            return self._driver
 
     async def connect(self) -> Connection:
-        session = self.driver.session(database=self.database)  # pyright: ignore[reportUnknownMemberType]
+        driver = self.driver
+        try:
+            session = driver.session(database=self.database)  # pyright: ignore[reportUnknownMemberType]
+        except Exception as error:
+            # The driver read as the provider closes, and closed: DrivineError, as a connection asked for after gets.
+            if self._closed:
+                raise closed_error(self) from error
+            raise
+        if self._closed:
+            # The driver gives a session while it closes, marking itself closed only once its pool is: one made then
+            # would open a connection the closed driver never closes. It has none yet, as a session connects lazily.
+            await session.close()
+            raise closed_error(self)
         return Neo4jConnection(session, short_id(), engine=self.type)
 
     async def end(self) -> None:
-        if self._driver is not None:
+        await self._let_go(closing=False)
+
+    async def close(self) -> None:
+        """
+        Closes the driver, as `end` does, and makes no driver after: a connection asked for then raises DrivineError,
+        where after `end` it would make a driver that nothing closed. A connection that read the driver just before
+        is refused by the driver, which is closed, and raises DrivineError too.
+        """
+        await self._let_go(closing=True)
+
+    async def _let_go(self, closing: bool) -> None:
+        with self._making_driver:
+            self._closed = self._closed or closing
             driver, self._driver = self._driver, None
+        if driver is not None:
             await driver.close()
 
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import threading
 from typing import Any
 
 from drivine import concurrency
@@ -9,7 +10,7 @@ from drivine.backend.sql.sql_graph import DEFAULT_GRAPH
 from drivine.backend.sql.store_layout import stamping
 from drivine.backend.store_statements import store_statements
 from drivine.connection.connection import Connection
-from drivine.connection.connection_provider import ConnectionProvider
+from drivine.connection.connection_provider import ConnectionProvider, closed_error
 from drivine.connection.database_type import DatabaseType
 from drivine.connection.graph_tables import GraphTables, judge
 from drivine.connection.postgres.postgres_connection import PostgresConnection
@@ -62,6 +63,16 @@ class PostgresConnectionProvider(ConnectionProvider):
         self.graph_name = self.graph.name
         self.options = own_options(options)
         self._pool: Any = None
+        self._making_pool = threading.Lock()
+        """
+        Held while the pool is made or let go: threads of the sync API that connect at once to a provider not yet
+        connected share one pool, where each made one of its own and all but the last were left open (#662).
+        """
+        self._closed = False
+        """
+        Whether `close` has let the provider go: it makes no pool after, where `end` lets the next connection
+        make one.
+        """
         self._tables = GraphTables(self.graph.ensuring)
         # The pool's answer to the store's probe of <graph>_list_text, asked once: see `_list_text_stored`.
         self._list_text: bool | None = None
@@ -74,10 +85,8 @@ class PostgresConnectionProvider(ConnectionProvider):
         that waited for another's making may be when it then runs the block's statements over tables in use, is run
         again after a pause, and finds the store made (see ddl_deadlocked; #287, liberation-data/drivine#454).
         """
-        pool = self._pool_of()
-        # Opening an open pool does nothing: two first connections open it once.
-        await pool.open()
-        connection = await pool.getconn()
+        pool = await self._opened_pool()
+        connection = await self._connection_of(pool)
         try:
             await self._tables.ensure(lambda statement: self._ensure(connection, pool, statement))
             stored = await self._list_text_stored(connection)
@@ -121,9 +130,8 @@ class PostgresConnectionProvider(ConnectionProvider):
         A connection that neither makes the graph's tables nor judges its store layout, as `connect` does first: what a
         store layout migration runs on, as the graph it migrates is one `connect` refuses (see StoreLayoutMigration).
         """
-        pool = self._pool_of()
-        await pool.open()
-        connection = await pool.getconn()
+        pool = await self._opened_pool()
+        connection = await self._connection_of(pool)
         return PostgresConnection(connection, pool.putconn, f"postgres.{connection.info.backend_pid}", self.graph.name)
 
     async def prepare_unjudged(self, connection: Connection) -> None:
@@ -158,53 +166,115 @@ class PostgresConnectionProvider(ConnectionProvider):
         PostgresStoredFunctions.ensured(graph.name)
 
     async def end(self) -> None:
+        await self._let_go(closing=False)
+
+    async def close(self) -> None:
+        """
+        Closes the pool, as `end` does, and makes no pool after: a connection asked for then raises DrivineError, where
+        after `end` it would make a pool that nothing closed. A connection that read the pool just before is refused by
+        the pool, which is closed, and raises DrivineError too (see _opened_pool and _connection_of).
+        """
+        await self._let_go(closing=True)
+
+    async def _let_go(self, closing: bool) -> None:
         # Cleared before waiting, so a second call made meanwhile doesn't close the pool again.
-        pool, self._pool = self._pool, None
+        with self._making_pool:
+            self._closed = self._closed or closing
+            pool, self._pool = self._pool, None
         self._tables.forget()
         # A pool closed is a new one when it opens again: asked again.
         self._list_text = None
         if pool is not None:
             await pool.close()
 
+    async def _opened_pool(self) -> Any:
+        """
+        The provider's pool, open. Opening an open pool does nothing: two first connections open it once. A pool that
+        `end` or `close` let go of as it was opened here is closed again, and the next one asked for: psycopg's pool,
+        closed before it was ever opened, opens when asked, so it would be left open with no provider to close it. One
+        that was open, and was closed as it was opened again here, refuses to open: the next one is asked for too. Once
+        the provider is closed, that next one is DrivineError.
+        """
+        pool = self._pool_of()
+        try:
+            await pool.open()
+        except Exception:
+            # One open before, let go of as it was opened again here, is closed, and psycopg won't open it again.
+            if self._pool is pool:
+                raise
+            return await self._opened_pool()
+        if self._pool is not pool:
+            await pool.close()
+            return await self._opened_pool()
+        return pool
+
+    async def _connection_of(self, pool: Any) -> Any:
+        """
+        A connection from `pool`, one `_opened_pool` gave. One asked for as the provider closes, from the pool it
+        closes, raises DrivineError, as one asked for after does, not psycopg's PoolClosed.
+        """
+        try:
+            return await pool.getconn()
+        except Exception as error:
+            if self._closed:
+                raise closed_error(self) from error
+            raise
+
     def _pool_of(self) -> Any:
-        if self._pool is None:
-            import psycopg_pool
-            from psycopg import AsyncConnection
-            from psycopg.conninfo import make_conninfo
-            from psycopg.rows import dict_row
+        """
+        The provider's pool, made if it has none: one, however many threads ask at once (see _making_pool). Once the
+        provider is closed, it makes none, and raises DrivineError.
+        """
+        # Read first without the lock, which only making it needs: every connection asks, and the pool, once made, is
+        # read whole (a single attribute's read is atomic). Asked again under the lock, if another thread made it.
+        pool = self._pool
+        if pool is not None:
+            return pool
+        with self._making_pool:
+            if self._pool is None:
+                if self._closed:
+                    raise closed_error(self)
+                self._pool = self._new_pool()
+            return self._pool
 
-            startup = PostgresStartup(self.name, self.graph.name, self.options)
+    def _new_pool(self) -> Any:
+        """A new pool, not yet open, its connections opened with the startup options: `_pool_of` makes it."""
+        import psycopg_pool
+        from psycopg import AsyncConnection
+        from psycopg.conninfo import make_conninfo
+        from psycopg.rows import dict_row
 
-            class StartupConnection(AsyncConnection[Any]):
-                """A connection opened with the startup options, or without them once refused (see PostgresStartup)."""
+        startup = PostgresStartup(self.name, self.graph.name, self.options)
 
-                @classmethod
-                async def connect(cls, conninfo: str = "", **kwargs: Any) -> Any:  # pyright: ignore[reportIncompatibleMethodOverride]
-                    opening = super().connect
-                    options = startup.with_options(kwargs)
-                    if options is not None:
-                        try:
-                            return await opening(conninfo, **options)
-                        except Exception as error:
-                            if not startup.refused_by(error):
-                                raise
-                    return await opening(conninfo, **startup.without(kwargs))
+        class StartupConnection(AsyncConnection[Any]):
+            """A connection opened with the startup options, or without them once refused (see PostgresStartup)."""
 
-            conninfo = make_conninfo(
-                host=self.host,
-                port=self.port,
-                dbname=self.database,
-                user=self.user_name,
-                password=self._password,
-                connect_timeout=max(1, self.connection_timeout // 1000) if self.connection_timeout else None,
-            )
-            self._pool = psycopg_pool.AsyncConnectionPool(
-                conninfo,
-                connection_class=StartupConnection,
-                min_size=0,
-                max_size=self.pool_max,
-                max_idle=self.idle_timeout / 1000 if self.idle_timeout else 600.0,
-                kwargs={"autocommit": True, "row_factory": dict_row},
-                open=False,
-            )
-        return self._pool
+            @classmethod
+            async def connect(cls, conninfo: str = "", **kwargs: Any) -> Any:  # pyright: ignore[reportIncompatibleMethodOverride]
+                opening = super().connect
+                options = startup.with_options(kwargs)
+                if options is not None:
+                    try:
+                        return await opening(conninfo, **options)
+                    except Exception as error:
+                        if not startup.refused_by(error):
+                            raise
+                return await opening(conninfo, **startup.without(kwargs))
+
+        conninfo = make_conninfo(
+            host=self.host,
+            port=self.port,
+            dbname=self.database,
+            user=self.user_name,
+            password=self._password,
+            connect_timeout=max(1, self.connection_timeout // 1000) if self.connection_timeout else None,
+        )
+        return psycopg_pool.AsyncConnectionPool(
+            conninfo,
+            connection_class=StartupConnection,
+            min_size=0,
+            max_size=self.pool_max,
+            max_idle=self.idle_timeout / 1000 if self.idle_timeout else 600.0,
+            kwargs={"autocommit": True, "row_factory": dict_row},
+            open=False,
+        )

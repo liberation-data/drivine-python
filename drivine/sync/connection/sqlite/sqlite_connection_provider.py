@@ -12,7 +12,7 @@ from drivine.connection.database_type import DatabaseType
 from drivine.connection.sqlite.sqlite_session import DEFAULT_BUSY_TIMEOUT, SqliteSession
 from drivine.sync import concurrency
 from drivine.sync.connection.connection import Connection
-from drivine.sync.connection.connection_provider import ConnectionProvider
+from drivine.sync.connection.connection_provider import ConnectionProvider, closed_error
 from drivine.sync.connection.graph_tables import GraphTables
 from drivine.sync.connection.sqlite.sqlite_connection import SqliteConnection
 
@@ -53,6 +53,11 @@ class SqliteConnectionProvider(ConnectionProvider):
         self._idle: list[SqliteSession] = []
         self._pooling = concurrency.Lock()
         self._ended = False
+        self._closed = False
+        """
+        Whether `close` has let the provider go: it opens no session after, where `end` lets the next connection
+        open one.
+        """
         self._tables = GraphTables(self.graph.made)
 
     def connect(self) -> Connection:
@@ -94,15 +99,29 @@ class SqliteConnectionProvider(ConnectionProvider):
         return SqliteConnection(session, self._give_back, f"sqlite.{next(_SESSIONS)}", self.graph.name or DEFAULT_GRAPH)
 
     def end(self) -> None:
+        self._let_go(closing=False)
+
+    def close(self) -> None:
+        """
+        Closes the pool's idle sessions, as `end` does, and opens no session after: a connection asked for then raises
+        DrivineError, where after `end` it would open sessions that the pool kept and nothing closed. A connection
+        given out before closes as it is given back.
+        """
+        self._let_go(closing=True)
+
+    def _let_go(self, closing: bool) -> None:
         with self._pooling:
             idle, self._idle = self._idle, []
             self._ended = True
+            self._closed = self._closed or closing
         self._tables.forget()
         for session in idle:
             concurrency.blocking(session.close, on=session.thread)
 
     def _session(self) -> SqliteSession:
         with self._pooling:
+            if self._closed:
+                raise closed_error(self)
             self._ended = False
             if self._idle:
                 return self._idle.pop()

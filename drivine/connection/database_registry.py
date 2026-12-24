@@ -57,16 +57,20 @@ class DatabaseRegistry:
 
     async def close(self) -> None:
         """
-        Ends every provider: their drivers and pools. Call it once, when the application stops, unless the registry
-        was entered, `async with DatabaseRegistry() as registry:`, or `DrivineAssembly` made it: both close it.
+        Closes every provider for good (`ConnectionProvider.close`): their drivers and pools are closed, and a
+        connection asked of one after, by a manager made before or a query that raced the close, raises DrivineError
+        rather than make a pool that nothing would close. The registry forgets them. Call it once, when the application
+        stops, unless the registry was entered, `async with DatabaseRegistry() as registry:`, or `DrivineAssembly` made
+        it: both close it. To connect again, register the databases in a new registry. A provider's `end` closes its
+        pool and leaves it usable, its next connection making another.
         """
         providers = list(self._providers.values())
         self._providers.clear()
         for provider in providers:
             try:
-                await provider.end()
+                await provider.close()
             except Exception as error:
-                logger.warning("Ending %s failed: %s", provider, error)
+                logger.warning("Closing %s failed: %s", provider, error)
 
     async def __aenter__(self) -> Self:
         return self

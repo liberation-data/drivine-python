@@ -179,16 +179,23 @@ def test_a_copy_is_lowered_by_the_modules_drivine_lower_in_a_save_a_patch_and_th
         return json.loads(str(held)).get("__drivine.lower.mail")
 
     assert copy("p1") == module
-    patch = WritePlan("sqlite")
-    patch.node(
-        patch.shape(["Person"], "id"),
+    # A save of a node that is there, and a patch of it.
+    again = WritePlan("sqlite")
+    again.node(
+        again.shape(["Person"], "id"),
         "id",
         "p1",
         stored_key("p1", "sqlite"),
         ["Person"],
         NodeWrites(set={"mail": f"B{capital}"}, lower=["mail"]),
     )
-    written(db, patch)
+    written(db, again)
     assert copy("p1") == f"b{capital}"
+    patch = WritePlan("sqlite")
+    patch.patch(
+        patch.shape(["Person"], "id"), stored_key("p1", "sqlite"), "p1", "0", {"mail": f"C{capital}"}, [], ["mail"]
+    )
+    written(db, patch)
+    assert copy("p1") == f"c{capital}"
     [(filled,)] = db.execute("SELECT drivine_lower_copies(?, 'Person', 'mail', 100)", (GRAPH.name,)).fetchall()
     assert filled == 1 and copy("p2") == f"a{capital}"

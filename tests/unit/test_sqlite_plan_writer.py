@@ -155,9 +155,10 @@ def test_a_dollar_named_propertys_copy_is_named_for_the_users_name_in_a_save_and
 
 def test_a_copy_is_lowered_by_the_modules_drivine_lower_in_a_save_a_patch_and_the_fill(db: apsw.Connection):
     # The module's drivine_lower lowers as Java's toLowerCase(Locale.ROOT) and Neo4j's toLower() do, as compiled
-    # Cypher and a lookup lower what they compare a copy with (liberation-data/drivine-cypher-spec#916). U+A7CB is a
-    # capital Python 3.14's Unicode lowers and the module's leaves as it is: a copy lowered by str.lower() would differ.
-    capital = "\ua7cb"
+    # Cypher and a lookup lower what they compare a copy with (liberation-data/drivine-cypher-spec#916). U+A7CB and
+    # U+1C89 are capitals Python 3.14's Unicode lowers and the module's leaves as they are: a copy lowered by
+    # str.lower() would differ.
+    capital = "\ua7cb\u1c89"
     [(module,)] = db.execute("SELECT drivine_lower(?)", (f"{capital}İΑΣ",)).fetchall()
     assert module == f"{capital}i\u0307ας"
     plan = WritePlan("sqlite")

@@ -256,6 +256,18 @@ HELD: dict[str, dict[str, list[Hold]]] = {
         # Oracle's server sometimes ends the session mid-statement here (ORA-03113, DPY-4011), and passes it in most
         # runs, so it is skipped on Oracle, as drivine4j skips it (liberation-data/drivine4j#838, #839).
         "collect skips nulls": [Hold(838, ("oracle",), repository="drivine4j", skip=True)],
+        # keys() lists a node's properties in the order Neo4j keeps them, which follows the order the store first met
+        # each property name: a fresh store gives the step's `[born, name]`, one that tests before had written `name`
+        # into first gives `[name, born]`. The spec orders the step at a later tag (drivine-cypher-spec#944).
+        "toString of a list or a map": [
+            Hold(
+                944,
+                ("neo4j",),
+                steps=(15,),
+                repository="drivine-cypher-spec",
+                may_pass="the order Neo4j keeps a node's properties in, which is the step's on a fresh store",
+            ),
+        ],
     },
     # The SQL stores' compiler reads no SEARCH yet, and refuses vector.similarity.cosine() and
     # vector.similarity.euclidean() as functions it doesn't compile: each step of them that gives rows is held there,

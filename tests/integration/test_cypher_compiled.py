@@ -6248,9 +6248,13 @@ async def test_an_id_compared_with_a_float_a_text_null_a_list_or_an_item_keeps_t
         "Carrie",
         "Keanu",
     ]
-    assert await rows("MATCH (p:Person)-[r:ACTED_IN]->(m) WHERE id(r) = $id RETURN m.title", id=float(role)) == [
-        "The Matrix"
-    ]
+    # Neo4j 2026.11's relationship ids pass 2^53, where a float is no longer the id: compared as the float, the id is
+    # another number, so the float is checked only where it holds the id exactly.
+    if float(role) == role:
+        assert await rows("MATCH (p:Person)-[r:ACTED_IN]->(m) WHERE id(r) = $id RETURN m.title", id=float(role)) == [
+            "The Matrix"
+        ]
+    assert await rows("MATCH (p:Person)-[r:ACTED_IN]->(m) WHERE id(r) = $id RETURN m.title", id=role) == ["The Matrix"]
     assert await rows(
         "MATCH (p:Person)-[:ACTED_IN]->(m) WHERE id(p) = $id RETURN m.title ORDER BY m.title", id=keanu
     ) == ["Johnny Mnemonic", "The Matrix", "The Matrix Reloaded"]

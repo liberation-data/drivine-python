@@ -25,6 +25,11 @@ THREADS = 32
 QUERIES = 5
 """Each thread's queries in a round, the close coming at some moment among them."""
 ROUNDS = 12
+POOL_MAX = 4
+"""
+The most connections a round's pool holds: 32 threads still race for them, and Oracle, which frees a closed session's
+server process only some time after, isn't left with more than it can hand out to the next connection (ORA-12516).
+"""
 COUNT = QuerySpecification[Any](cypher_statement("MATCH (w:Warm) RETURN count(w)"))
 
 
@@ -93,7 +98,7 @@ def test_a_registry_closed_as_threads_query_raises_only_drivine_error_and_leaves
 
 
 def race_round(store: str, name: str, factory: PersistenceManagerFactory, baseline: int, round_: int) -> None:
-    registry = registry_on(store, name)
+    registry = registry_on(store, name, pool_max=POOL_MAX)
     provider = registry.providers[0]
     made = track(provider)
     pm = PersistenceManagerFactory(registry).get(store)

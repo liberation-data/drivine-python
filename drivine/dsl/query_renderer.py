@@ -366,8 +366,10 @@ class QueryRenderer:
             tested = f"{expression} IN {self._bind([packed(it) for it in values])}"  # pyright: ignore[reportUnknownVariableType]
             return f"NOT {tested}" if operator == "NOT_IN" else tested
         if operator in ("CONTAINS_IGNORE_CASE", "EQ_IGNORE_CASE"):
+            # Both sides lowered by the store, as Neo4j's toLower() lowers: Python's str.lower() reads the Unicode of
+            # the Python it runs on, which may lower a capital otherwise (U+A7CB on 3.11 to 3.13).
             word = "=" if operator == "EQ_IGNORE_CASE" else "CONTAINS"
-            return f"toLower({expression}) {word} {self._bind(str(_stored(test.value)).lower())}"
+            return f"toLower({expression}) {word} toLower({self._bind(str(_stored(test.value)))})"
         if operator in _LOWERED:
             # A lowercased copy, compared with the value as the engine lowercases it: see lower_copies.
             return f"{expression} {_LOWERED[operator]} toLower({self._bind(str(_stored(test.value)))})"

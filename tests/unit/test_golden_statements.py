@@ -694,7 +694,16 @@ def test_writes_what_typescript_writes_for_sqlite():
     expect_golden("SQLITE", {**sqlite_statements(), **schema(schema_grammar_for(DatabaseType.SQLITE, SqliteGraph()))})
 
 
-HELD: dict[str, dict[str, str]] = {}
+_VALUE_LOWERED_BY_THE_STORE = {
+    name: "an ignore-case value lowered by the store's toLower(), liberation-data/drivine#991"
+    for name in ("query.Customer.bags", "query.Person.count", "query.Account.lowered", "query.AccountFriends.lowered")
+}
+HELD: dict[str, dict[str, str]] = {
+    # An ignore-case match lowers its value in the statement, as drivine4j does: held until the goldens are synced
+    # from Drivine for TypeScript's change alike.
+    engine: _VALUE_LOWERED_BY_THE_STORE
+    for engine in ("NEO4J", "MEMGRAPH", "FALKORDB", "ORACLE", "POSTGRES", "SQLITE")
+}
 """
 What of a store's goldens differs here until a later change of this library's lands, by name: each is checked to
 differ, or to be written here alone, so its hold is taken off as soon as it no longer does.

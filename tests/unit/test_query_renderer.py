@@ -96,7 +96,7 @@ class _Status(str, Enum):  # noqa: UP042 - not a StrEnum: str() of this one is i
     OPEN = "Open"
 
 
-def test_compares_text_ignoring_case_with_a_str_enum_as_the_value_it_is_stored_as():
+def test_compares_text_ignoring_case_with_a_str_enum_as_the_value_it_is_stored_as_lowered_by_the_store():
     rendered = [
         QueryRenderer.render(Query(where=condition), movie, NEO4J_GRAMMAR, "n", labels)
         for condition in (
@@ -104,4 +104,9 @@ def test_compares_text_ignoring_case_with_a_str_enum_as_the_value_it_is_stored_a
             refs(Movie).title.contains_ignore_case(_Status.OPEN),
         )
     ]
-    assert [list(it.bindings.values()) for it in rendered] == [["open"], ["open"]]
+    assert [list(it.bindings.values()) for it in rendered] == [["Open"], ["Open"]]
+    # Bound as stored, and lowered by the store alike on both sides (liberation-data/drivine#991).
+    assert [it.where for it in rendered] == [
+        "toLower(n.title) = toLower($_q0)",
+        "toLower(n.title) CONTAINS toLower($_q0)",
+    ]

@@ -8,7 +8,7 @@ import threading
 from datetime import time, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 import apsw
 import pytest
@@ -243,7 +243,8 @@ class TestTheSchemaGrammar:
 class TestTheFunctions:
     def test_lower_is_the_modules_and_lowers_as_javas_root_locale_does(self):
         # The shared module's drivine_lower (liberation-data/drivine-cypher-spec#916), which nothing here registers
-        # over: U+A7CB, which Python 3.14's str.lower() lowers, it leaves as Java does.
+        # over. It lowers by the Unicode tables of Neo4j's JVM (drivine-cypher-spec#939), Unicode 16: U+A7CB to U+0264,
+        # which Python 3.11 to 3.13's str.lower() leaves as it is.
         connection = apsw.Connection(":memory:")
         register(connection)
 
@@ -254,8 +255,39 @@ class TestTheFunctions:
         assert lower("\u1e9e") == "\u00df"
         assert lower("\u03a3\u0391\u03a3") == "\u03c3\u03b1\u03c2"
         assert lower("\u0391\u03a3.") == "\u03b1\u03c2."
-        assert lower("\ua7cb") == "\ua7cb"
+        assert lower("\ua7cb") == "\u0264"
         assert lower(None) is None
+        connection.close()
+
+    def test_upper_is_the_modules_and_uppers_as_javas_root_locale_does(self):
+        # The shared module's drivine_upper (liberation-data/drivine-cypher-spec#919, #666), which nothing here
+        # registers over: it uppers as Java's toUpperCase(Locale.ROOT) and Neo4j's toUpper() do, by the Unicode tables
+        # of Neo4j's JVM, Unicode 16. Python 3.14's str.upper() gives the same of each code point, so the registrations
+        # are checked as well as the answers: U+0264, U+1C8A and U+019B are uppered by Unicode 16, which Python 3.11 to
+        # 3.13's str.upper() leaves as they are.
+        registered: list[str] = []
+
+        class Recording(apsw.Connection):
+            def create_scalar_function(self, name: str, *rest: Any, **named: Any) -> None:
+                registered.append(name)
+                super().create_scalar_function(name, *rest, **named)
+
+        connection = Recording(":memory:")
+        register(connection)
+        assert "drivine_split" in registered
+        assert "drivine_upper" not in registered and "drivine_lower" not in registered
+
+        def upper(text: str | None) -> object:
+            return connection.execute("SELECT drivine_upper(?)", (text,)).fetchall()[0][0]
+
+        assert upper("stra\u00dfe") == "STRASSE"
+        assert upper("\ufb00\ufb01\ufb03\ufb05") == "FFFIFFIST"
+        assert upper("\u0149\u01f0") == "\u02bcNJ\u030c"
+        assert upper("\u0390") == "\u0399\u0308\u0301"
+        assert upper("\u1fb3\u1f80") == "\u0391\u0399\u1f08\u0399"
+        assert upper("i\u0131") == "II"
+        assert upper("\u0264\u1c8a\u019b") == "\ua7cb\u1c89\ua7dc"
+        assert upper(None) is None
         connection.close()
 
     def test_similarity_scores_as_the_graph_engines_do_and_refuses_what_is_not_a_vector_of_the_size(self):

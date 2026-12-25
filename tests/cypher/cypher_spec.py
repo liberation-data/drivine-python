@@ -256,28 +256,6 @@ HELD: dict[str, dict[str, list[Hold]]] = {
         # Oracle's server sometimes ends the session mid-statement here (ORA-03113, DPY-4011), and passes it in most
         # runs, so it is skipped on Oracle, as drivine4j skips it (liberation-data/drivine4j#838, #839).
         "collect skips nulls": [Hold(838, ("oracle",), repository="drivine4j", skip=True)],
-        # Steps whose text follows an order Neo4j gives from the store's history, not from the statement: collect() of
-        # a MATCH with no ORDER BY, and a pattern comprehension, follow the order it reads nodes in (13, 14, 27, 28, 59,
-        # drivine-cypher-spec#942); keys() follows the order the store first met each property name, so a fresh store
-        # gives the steps' `[born, name]` and one that tests before had written `name` into first gives `[name, born]`
-        # (15, 29, 30, drivine-cypher-spec#944). The spec orders them at its next tag, as Drivine for TypeScript holds
-        # them till then.
-        "toString of a list or a map": [
-            Hold(
-                942,
-                ("neo4j",),
-                steps=(13, 14, 27, 28, 59),
-                repository="drivine-cypher-spec",
-                may_pass="the order Neo4j reads nodes in, which is the CREATE order on some stores",
-            ),
-            Hold(
-                944,
-                ("neo4j",),
-                steps=(15, 29, 30),
-                repository="drivine-cypher-spec",
-                may_pass="the order Neo4j keeps a node's properties in, which is the steps' on a fresh store",
-            ),
-        ],
     },
     # The SQL stores' compiler reads no SEARCH yet, and refuses vector.similarity.cosine() and
     # vector.similarity.euclidean() as functions it doesn't compile: each step of them that gives rows is held there,

@@ -14,7 +14,9 @@ drivine4j's `SqliteFunctions`, function for function, so a statement either libr
 
 `drivine_lower`, which lowers text as Java's `toLowerCase(Locale.ROOT)` and Neo4j's `toLower()` do, is the shared
 module's (liberation-data/drivine-cypher-spec#916): the lowercased copies are lowered by it, as compiled Cypher, a
-lookup and a full-text search lower what they compare a copy with.
+lookup and a full-text search lower what they compare a copy with. So is `drivine_upper`, compiled `toUpper()`, which
+uppers as Java's `toUpperCase(Locale.ROOT)` does (liberation-data/drivine-cypher-spec#919). Both follow the Unicode
+tables of Neo4j's JVM, not the running Python's, and nothing here registers either over the module's.
 
 Compiled Cypher calls the rest, for what Cypher does with its values, JSON text each, that SQLite does not: see
 sqlite_cypher_functions.

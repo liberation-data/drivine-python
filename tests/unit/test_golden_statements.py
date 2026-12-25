@@ -694,7 +694,14 @@ def test_writes_what_typescript_writes_for_sqlite():
     expect_golden("SQLITE", {**sqlite_statements(), **schema(schema_grammar_for(DatabaseType.SQLITE, SqliteGraph()))})
 
 
-HELD: dict[str, dict[str, str]] = {}
+HELD: dict[str, dict[str, str]] = {
+    # Compiler 0.70.0 compares a SQLite STARTS WITH by bytes (liberation-data/drivine-cypher-spec#927, #937), and the
+    # goldens are still 0.69.0's: held until they are synced from Drivine for TypeScript's 0.70.0 adoption.
+    "SQLITE": {
+        "query.Movie.where": "STARTS WITH by bytes, drivine-cypher-spec#937",
+        "query.Customer.bags": "STARTS WITH by bytes, drivine-cypher-spec#937",
+    },
+}
 """
 What of a store's goldens differs here until a later change of this library's lands, by name: each is checked to
 differ, or to be written here alone, so its hold is taken off as soon as it no longer does.

@@ -8,10 +8,11 @@ deterministic as drivine4j's. The module's own, which compare, add, order, round
 `regexp`, `drivine_regex_group`, `drivine_regexp_replace`, `drivine_temporal`, `drivine_trunc`, `drivine_to_char` …),
 come from its SQLite extension (see sqlite_extension), as does `drivine_fts_words`, the words a full-text index's FTS5
 table holds, which no compiled statement calls but the index's catch-up before a search does (host version 10,
-liberation-data/drivine-cypher-spec#834).
+liberation-data/drivine-cypher-spec#834). So do `drivine_lower` and `drivine_upper`, Cypher's `toLower` and `toUpper`,
+which lower and upper as Neo4j's JVM does, by its Unicode tables, not by the running Python's (host versions 11 and 13,
+liberation-data/drivine-cypher-spec#916, #919): nothing here registers either over them.
 
-- `drivine_upper`, `drivine_split`, `drivine_reverse` and `drivine_uuid` are Cypher's `toUpper`, `split`, `reverse`
-  and `randomUUID`;
+- `drivine_split`, `drivine_reverse` and `drivine_uuid` are Cypher's `split`, `reverse` and `randomUUID`;
 - `drivine_math` works out Cypher's functions of numbers, `exp`, `log`, `sin` …, as Neo4j does;
 - `drivine_cypher` carries out the procedure a statement that writes compiles to (see sqlite_cypher_procedure);
 - `drivine_fail` fails the statement with its text, where Neo4j fails on a value it reads.
@@ -41,7 +42,6 @@ def register(connection: apsw.Connection) -> None:
         connection.create_scalar_function(name, function, arity, deterministic=deterministic)
 
     add(g.CYPHER, 2, partial(sqlite_cypher_procedure.run, connection), False)
-    add(g.UPPER, 1, upper)
     add(g.SPLIT, 2, split)
     add(g.REVERSE, 1, reverse)
     add(g.UUID, 0, random_uuid, False)
@@ -49,15 +49,6 @@ def register(connection: apsw.Connection) -> None:
     add(g.FAIL, 1, fail, False)
     # Of as many arguments as its operation takes.
     add(g.MATH, -1, math_of)
-
-
-def upper(text: Any) -> str | None:
-    """
-    `drivine_upper(text)`: the text in upper case, as Unicode raises it, as Java's `toUpperCase(Locale.ROOT)` does
-    (`ß` is `SS`): SQLite's own `upper` raises only ASCII.
-    """
-    written = arguments.text(text)
-    return None if written is None else written.upper()
 
 
 def split(text: Any, separator: Any) -> str | None:

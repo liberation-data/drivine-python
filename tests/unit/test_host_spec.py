@@ -34,6 +34,7 @@ from drivine.cypher.shared_compiler import SharedStore, compile_cypher
 from drivine.cypher.sql.compiled_cypher import CompiledCypher
 from drivine.query.query_specification import QuerySpecification
 from drivine.query.statement import Statement
+from drivine.schema.lower_copy_statements import LOWERING
 from tests.cypher.cypher_spec import Step, canonical, expanded, load, read
 
 CASES: list[dict[str, Any]] = read("host.yaml")["cases"]
@@ -148,6 +149,13 @@ async def test_step(monkeypatch: pytest.MonkeyPatch, case: dict[str, Any], index
 @pytest.mark.parametrize("case", CASES, ids=[it["name"] for it in CASES])
 async def test_pairs(case: dict[str, Any]) -> None:
     await held(held_pairs(case["name"]), f"{case['name']}: pairs", lambda: paired(case))
+
+
+def test_the_lowering_sqlites_record_holds_is_the_one_host_yaml_pins() -> None:
+    # SQLite's record of the lowercased copies holds the module's lowering, which host.yaml pins as drivine_lower's
+    # version: copies recorded with another are filled in again (drivine-cypher-spec#960).
+    [lower] = [it for it in CASES if it["name"] == "drivine_lower"]
+    assert lower["version"] == LOWERING
 
 
 def test_holds_nothing_for_a_case_the_file_has_no_longer() -> None:

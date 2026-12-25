@@ -38,8 +38,11 @@ class PlanHost(Protocol):
         """Runs a statement of the marker's through the database's auto-commit manager: Cypher where `compiled`."""
         ...
 
-    async def read_lower_copies(self) -> list[list[str]] | None:
-        """The lowercased copies recorded as filled in, each `[label, property]`; None where none are kept."""
+    async def read_lower_copies(self) -> list[list[str | None]] | None:
+        """
+        The lowercased copies recorded as filled in, each `[label, property]`, or `[label, property, lowering]` where
+        the store records the lowering they were filled in by; None where none are kept.
+        """
         ...
 
     async def fill_lower_copies(self, label: str, properties: Sequence[str]) -> bool:

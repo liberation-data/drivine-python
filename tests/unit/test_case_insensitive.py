@@ -40,6 +40,7 @@ from drivine.backend.oracle.oracle_backend import OracleBackend
 from drivine.backend.oracle.oracle_graph import OracleGraph
 from drivine.backend.postgres.postgres_backend import PostgresBackend
 from drivine.backend.postgres.postgres_graph import PostgresGraph
+from drivine.backend.sqlite.sqlite_graph import SqliteGraph
 from drivine.connection.database_type import DatabaseType
 from drivine.dsl.compare_test import CompareTest
 from drivine.dsl.composite_condition import CompositeCondition
@@ -54,6 +55,7 @@ from drivine.schema.index_manager import IndexManager
 from drivine.schema.lower_copy_catalog import LowerCopyCatalog
 from drivine.schema.lower_copy_statements import (
     CYPHER_LOWER_COPIES,
+    LOWERING,
     LowerCopyStatements,
     Recording,
     catalog_entries,
@@ -312,9 +314,10 @@ class TestTheRecord:
             "MATCH (s:DrivineStore) UNWIND coalesce(s.lowered, []) AS e RETURN DISTINCT e"
         )
         assert CYPHER_LOWER_COPIES.entries(['["Account","email"]', {"e": '["A","b"]'}, "nonsense", '["x"]']) == [
-            ("Account", "email"),
-            ("A", "b"),
+            ("Account", "email", None),
+            ("A", "b", None),
         ]
+        assert not CYPHER_LOWER_COPIES.stamped
 
     def test_on_oracle_and_postgres_is_a_catalog_row(self):
         for type_ in (DatabaseType.ORACLE, DatabaseType.POSTGRES):
@@ -322,9 +325,31 @@ class TestTheRecord:
             assert not statements.on_store_node
             assert "'LOWER_COPY'" in statements.record("Account", "email").statement
             assert "'[\"email\"]'" in statements.record("Account", "email").statement
-            assert "NULL, NULL, '{}')" in statements.record("Account", "email").statement
+            # No stamp while the store lowers by its own rules: one would read as current once its copies move to the
+            # module's lowering, and they would never be filled in again (drivine-cypher-spec#960).
+            record = statements.record("Account", "email").statement
+            assert "NULL, NULL, '{}')" in record and "lowering" not in record and "DO UPDATE" not in record
+            assert "lowering" not in statements.read
+            assert not statements.stamped
         rows = [{"label": "Account", "properties": '["email"]'}, {"label": "A", "properties": "x"}]
-        assert catalog_entries(rows) == [("Account", "email")]
+        assert catalog_entries(rows) == [("Account", "email", None)]
+
+    def test_on_sqlite_is_a_catalog_row_that_holds_the_lowering_written_over_the_one_there(self):
+        # Its copies are lowered by the module's drivine_lower, so the row holds the lowering, and a fill of copies
+        # recorded by another, or none, records it over the row there (drivine-cypher-spec#960).
+        statements = schema_grammar_for(DatabaseType.SQLITE, SqliteGraph()).lower_copies
+        assert statements.stamped
+        record = statements.record("Account", "email").statement
+        assert (
+            "'LOWER_COPY', 'Account', '[\"email\"]', NULL, NULL, json_object('lowering', '6dbe5b5caee78baf')) "
+            "ON CONFLICT (kind, label, properties) DO UPDATE SET details = excluded.details"
+        ) in record
+        assert "json_extract(details, '$.lowering') AS \"lowering\"" in statements.read
+        rows = [
+            {"label": "Account", "properties": '["email"]', "lowering": LOWERING},
+            {"label": "Account", "properties": '["name"]', "lowering": None},
+        ]
+        assert catalog_entries(rows) == [("Account", "email", LOWERING), ("Account", "name", None)]
 
     def test_on_oracle_a_fill_reads_the_property_and_its_copy_as_clobs(self):
         # Read as CLOBs, a text past 4,000 bytes has its copy too (drivine4j#532).
@@ -462,7 +487,7 @@ def _statements() -> LowerCopyStatements:
         read="READ",
         fill=lambda label, property, batch: f"FILL {label} {property} {batch}",
         record=lambda label, property: Recording(f"RECORD {label} {property}"),
-        entries=lambda rows: [(it[0], it[1]) for it in rows],
+        entries=lambda rows: [(it[0], it[1], None) for it in rows],
         on_store_node=True,
     )
 
@@ -554,20 +579,63 @@ class TestTheCatalog:
         assert await fills(CYPHER_LOWER_COPIES, engine_recorded) == []
 
         # The schema planner fills in only what the read leaves out: a $-named record is left out on a SQL store.
-        async def stored(statements: LowerCopyStatements, rows: list[Any]) -> set[tuple[str, str]]:
+        async def stored(statements: LowerCopyStatements, rows: list[Any]) -> list[list[str | None]]:
             async def run(statement: str, bindings: Mapping[str, Any] | None) -> list[Any]:
                 return rows
 
             return await LowerCopyCatalog(run, statements, resolve).stored()
 
-        assert await stored(postgres, recorded) == {("CiDollar", "email")}
-        assert await stored(CYPHER_LOWER_COPIES, engine_recorded) == {("CiDollar", "$mail"), ("CiDollar", "email")}
+        assert await stored(postgres, recorded) == [["CiDollar", "email"]]
+        assert await stored(CYPHER_LOWER_COPIES, engine_recorded) == [["CiDollar", "$mail"], ["CiDollar", "email"]]
 
         # A lookup still reads the whole record.
         async def run_recorded(statement: str, bindings: Mapping[str, Any] | None) -> list[Any]:
             return recorded
 
         assert await LowerCopyCatalog(run_recorded, postgres, resolve).filled_in("CiDollar", "$mail")
+
+    async def test_on_sqlite_counts_a_record_only_where_it_holds_the_modules_lowering(self):
+        # Copies recorded by another lowering, or before there was one ('{}' reads as None), are filled in again, and
+        # until then a lookup lowercases the property itself (drivine-cypher-spec#960).
+        sqlite = schema_grammar_for(DatabaseType.SQLITE, SqliteGraph()).lower_copies
+        rows = [
+            {"label": "Account", "properties": '["email"]', "lowering": LOWERING},
+            {"label": "Account", "properties": '["name"]', "lowering": "0000000000000000"},
+            {"label": "Account", "properties": '["nick"]', "lowering": None},
+        ]
+        filled: list[str] = []
+
+        async def run(statement: str, bindings: Mapping[str, Any] | None) -> list[Any]:
+            if statement == sqlite.read:
+                return rows
+            for property in ("email", "name", "nick"):
+                if statement == sqlite.fill("Account", property, 3):
+                    filled.append(property)
+                    return [{"written": 0}]
+            return []
+
+        async def resolve() -> None:
+            return None
+
+        catalog = LowerCopyCatalog(run, sqlite, resolve, batch=3)
+        assert [await catalog.filled_in("Account", it) for it in ("email", "name", "nick")] == [True, False, False]
+        # The schema planner reads each record's lowering, and fills in again those not the module's.
+        assert await catalog.stored() == [
+            ["Account", "email", LOWERING],
+            ["Account", "name", "0000000000000000"],
+            ["Account", "nick", None],
+        ]
+        await LowerCopyCatalog(run, sqlite, resolve, batch=3).fill_in("Account", ["email", "name", "nick"], False)
+        assert filled == ["name", "nick"]
+
+        # Postgres reads no lowering, and counts what it records.
+        postgres = schema_grammar_for(DatabaseType.POSTGRES).lower_copies
+
+        async def run_postgres(statement: str, bindings: Mapping[str, Any] | None) -> list[Any]:
+            return [{"label": "Account", "properties": '["name"]'}]
+
+        assert await LowerCopyCatalog(run_postgres, postgres, resolve).filled_in("Account", "name")
+        assert await LowerCopyCatalog(run_postgres, postgres, resolve).stored() == [["Account", "name"]]
 
     async def test_is_needed_to_ensure_an_item_that_ignores_case(self):
         class Empty:

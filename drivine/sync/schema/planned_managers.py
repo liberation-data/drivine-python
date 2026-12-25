@@ -93,10 +93,10 @@ class SqlPlanHost:
             return []
         return [value_of(it) for it in self.persistence_manager.query(spec)]
 
-    def read_lower_copies(self) -> list[list[str]] | None:
+    def read_lower_copies(self) -> list[list[str | None]] | None:
         if self.copies is None:
             return None
-        return [[label, property] for label, property in sorted(self.copies.stored())]
+        return self.copies.stored()
 
     def fill_lower_copies(self, label: str, properties: Sequence[str]) -> bool:
         if self.copies is None:

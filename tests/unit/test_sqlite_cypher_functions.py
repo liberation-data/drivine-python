@@ -48,17 +48,16 @@ def db() -> Iterator[Database]:
 
 def test_each_function_is_named_as_drivine4j_names_it():
     names = [
-        sqlite_graph.EQUAL, sqlite_graph.ADD, sqlite_graph.CANONICAL, sqlite_graph.CYPHER,
-        sqlite_graph.UPPER, sqlite_graph.SPLIT, sqlite_graph.REVERSE, sqlite_graph.UUID, sqlite_graph.REGEX_GROUP,
-        sqlite_graph.REGEX_REPLACE, sqlite_graph.TRUNC, sqlite_graph.TO_CHAR, sqlite_graph.TEMPORAL,
-        sqlite_graph.FLOAT_TEXT, sqlite_graph.SORT_KEY, sqlite_graph.LIST_ORDER, sqlite_graph.MATH, sqlite_graph.ROUND,
-        sqlite_graph.FAIL,
+        sqlite_graph.EQUAL, sqlite_graph.ADD, sqlite_graph.CANONICAL, sqlite_graph.CYPHER, sqlite_graph.SPLIT,
+        sqlite_graph.REVERSE, sqlite_graph.UUID, sqlite_graph.REGEX_GROUP, sqlite_graph.REGEX_REPLACE,
+        sqlite_graph.TRUNC, sqlite_graph.TO_CHAR, sqlite_graph.TEMPORAL, sqlite_graph.FLOAT_TEXT, sqlite_graph.SORT_KEY,
+        sqlite_graph.LIST_ORDER, sqlite_graph.MATH, sqlite_graph.ROUND, sqlite_graph.FAIL,
     ]  # fmt: skip
     assert names == [
-        "drivine_equal", "drivine_add", "drivine_canonical", "drivine_cypher", "drivine_upper",
-        "drivine_split", "drivine_reverse", "drivine_uuid", "drivine_regex_group", "drivine_regexp_replace",
-        "drivine_trunc", "drivine_to_char", "drivine_temporal", "drivine_float_text", "drivine_sort_key",
-        "drivine_list_order", "drivine_math", "drivine_round", "drivine_fail",
+        "drivine_equal", "drivine_add", "drivine_canonical", "drivine_cypher", "drivine_split", "drivine_reverse",
+        "drivine_uuid", "drivine_regex_group", "drivine_regexp_replace", "drivine_trunc", "drivine_to_char",
+        "drivine_temporal", "drivine_float_text", "drivine_sort_key", "drivine_list_order", "drivine_math",
+        "drivine_round", "drivine_fail",
     ]  # fmt: skip
 
 

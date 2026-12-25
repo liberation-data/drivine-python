@@ -6218,7 +6218,16 @@ def test_an_id_compared_with_a_float_a_text_null_a_list_or_an_item_keeps_the_row
         "Carrie",
         "Keanu",
     ]
-    assert rows("MATCH (p:Person)-[r:ACTED_IN]->(m) WHERE id(r) = $id RETURN m.title", id=float(role)) == ["The Matrix"]
+    # Neo4j 2026.11 numbers relationships from 2^60, past where a float holds every whole number: there the id as a
+    # float is the whole number nearest it, which another relationship, or none, may have. As drivine4j's
+    # CypherQueryCrossEngineTest checks it.
+    role_as_float = float(role)
+    titles = [(int(id_), title) for id_, title in rows("MATCH (:Person)-[r:ACTED_IN]->(m) RETURN [id(r), m.title]")]
+    assert (role, "The Matrix") in titles, titles
+    assert rows("MATCH (p:Person)-[r:ACTED_IN]->(m) WHERE id(r) = $id RETURN m.title", id=role_as_float) == [
+        title for id_, title in titles if id_ == int(role_as_float)
+    ]
+    assert rows("MATCH (p:Person)-[r:ACTED_IN]->(m) WHERE id(r) = $id RETURN m.title", id=role) == ["The Matrix"]
     assert rows("MATCH (p:Person)-[:ACTED_IN]->(m) WHERE id(p) = $id RETURN m.title ORDER BY m.title", id=keanu) == [
         "Johnny Mnemonic",
         "The Matrix",

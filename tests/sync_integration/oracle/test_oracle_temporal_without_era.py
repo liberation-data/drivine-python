@@ -88,7 +88,7 @@ PROBED_STEPS = {"A nanosecond past the microsecond": 16}
 """A case that works it out in one step alone, counted from 1: that step is held, and the case's others run (#418)."""
 
 HELD_STEPS = {
-    "A duration multiplied or divided by a number, as Neo4j works it out": (17, 20, 21, 22, 23, 24, 25, 27, 30, 31, 33),
+    "A duration multiplied or divided by a number, as Neo4j works it out": (21, 28, 31, 34, 35, 38),
 }
 """
 The steps of a case, counted from 1, that scale a duration read from the store: without the era functions the store's

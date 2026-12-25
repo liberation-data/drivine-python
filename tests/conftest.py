@@ -9,10 +9,11 @@ import pytest
 pytest_plugins = ["tests.shards", "tests.oracle_pools"]
 
 # The tests run on the plugin's defaults, the latest Memgraph and FalkorDB, which a user's tests get too, so that an
-# engine release that changes what Drivine reads or writes shows up here at once. Neo4j's default is 2026.10.2 until the
-# Cypher spec (tests/cypher) moves to 2026.11.0 (#633). NEO4J_TEST_IMAGE, MEMGRAPH_TEST_IMAGE
-# or FALKORDB_TEST_IMAGE runs another. CI holds FalkorDB back with FALKORDB_TEST_IMAGE (.github/workflows/ci.yml); the
-# nightly run takes ghcr.io/falkordb/falkordb:latest, as Docker Hub's latest can be an older line's backport.
+# engine release that changes what Drivine reads or writes shows up here at once. Neo4j's default is 2026.11.0, the
+# release whose answers the Cypher spec (tests/cypher) pins; it moves with the spec (#633). NEO4J_TEST_IMAGE,
+# MEMGRAPH_TEST_IMAGE or FALKORDB_TEST_IMAGE runs another. CI holds FalkorDB back with FALKORDB_TEST_IMAGE
+# (.github/workflows/ci.yml); the nightly run takes ghcr.io/falkordb/falkordb:latest, as Docker Hub's latest can be an
+# older line's backport.
 
 # The datasources the tests run on. Drivine's plugin starts a container for each and points these at it. The host is
 # a name that resolves nowhere, so that with the plugin off the tests fail rather than clear a database of yours. To

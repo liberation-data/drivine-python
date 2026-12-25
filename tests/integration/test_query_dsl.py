@@ -98,6 +98,14 @@ class TestConditions:
         assert titles(await gom.load_all(Movie, where=q.title.eq_ignore_case("speed"))) == ["Speed"]
         assert titles(await gom.load_all(Movie, where=q.title.matches("J.*k"))) == ["John Wick"]
 
+    async def test_ignoring_case_lowers_the_value_as_the_store_lowers_the_property(self, gom):
+        # U+A7CB is a capital Unicode 16 lowers, which Python 3.11 to 3.13 and some stores leave as it is: the value
+        # lowered by Python matched a property lowered by the store only where they agree (liberation-data/drivine#991).
+        await gom.save(Movie(uuid="m9", title="\ua7cbMatrix", released=2026))
+        q = refs(Movie)
+        assert titles(await gom.load_all(Movie, where=q.title.eq_ignore_case("\ua7cbMATRIX"))) == ["\ua7cbMatrix"]
+        assert titles(await gom.load_all(Movie, where=q.title.contains_ignore_case("\ua7cbMAT"))) == ["\ua7cbMatrix"]
+
     async def test_matches_ignores_case_for_a_leading_flag(self, pm, gom, movies):
         if pm.type is DatabaseType.MEMGRAPH:
             pytest.skip("Memgraph's expressions take no inline flag.")

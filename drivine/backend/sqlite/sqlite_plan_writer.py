@@ -10,7 +10,7 @@ import apsw
 
 from drivine.backend.sql.value_layout import user_key
 from drivine.backend.sql.write_plan import WriteReturns
-from drivine.backend.sqlite import exact_json
+from drivine.backend.sqlite import exact_json, sqlite_graph
 from drivine.backend.sqlite.sqlite_graph import SqliteGraph, has_labels
 from drivine.cypher.shared_compiler import id_sql
 from drivine.model import lower_copies, stamps
@@ -259,7 +259,7 @@ class SqlitePlanWriter:
                     labels = now
 
             # The copies are written from what the step leaves, and are no part of whether it changed the node.
-            copied = _lowered(o, step.get("lower"))
+            copied = _lowered(o, step.get("lower"), self._lower)
             if made:
                 # A node that is made is written once, whole, with a stamp of its own. A uniqueness constraint may
                 # refuse it: once, the node is looked for again, as on Postgres; a second time, the constraint is on
@@ -509,7 +509,7 @@ class SqlitePlanWriter:
         same = exact_json.same(o, row.props)
         # A node the step changes has its copies written from what it now holds.
         if not same:
-            o = _lowered(o, step.get("lower"))
+            o = _lowered(o, step.get("lower"), self._lower)
         two = _two_tokens(row.stamp)
         if two is None or not same:
             stamp = fresh[:16] + (two[16:] if two is not None else fresh[16:])
@@ -554,6 +554,15 @@ class SqlitePlanWriter:
         finally:
             cursor.close()
 
+    def _lower(self, text: str) -> str:
+        """
+        The text lowered by the shared module's `drivine_lower` (`HostFunctions.lower`), as Java's
+        `toLowerCase(Locale.ROOT)` and Neo4j's `toLower()` lower it, and as compiled Cypher, a lookup, a full-text
+        search and `drivine_lower_copies` lower what they compare a copy with (liberation-data/drivine-cypher-spec#916).
+        """
+        lowered = self._rows(f"SELECT {sqlite_graph.LOWER}(?)", lambda it: str(it[0]), text)
+        return lowered[0]
+
     def _update(self, sql: str, *values: Any) -> None:
         self._connection.execute(sql, values).close()
 
@@ -583,12 +592,12 @@ def _set_and_unset(o: dict[str, Any], step: dict[str, Any]) -> None:
         o.pop(str(key), None)
 
 
-def _lowered(o: dict[str, Any], keys: Any) -> dict[str, Any]:
+def _lowered(o: dict[str, Any], keys: Any, lower: Callable[[str], str]) -> dict[str, Any]:
     """
     `o` with the lowercased copy of each property `keys` names as the node holds it (see held_key), from what `o`
     holds, and without the copy of one that holds nothing: see lower_copies. The copy is named for the user's name,
-    `__drivine.lower.$mail` for `$$mail` (see user_key). It is lowercased as the lower function lowercases what a
-    lookup compares the copy with. `o` itself where `keys` names none.
+    `__drivine.lower.$mail` for `$$mail` (see user_key). It is lowercased by `lower`, the module's `drivine_lower`,
+    as a lookup lowercases what it compares the copy with. `o` itself where `keys` names none.
     """
     names = _strings(keys)
     if not names:
@@ -601,7 +610,7 @@ def _lowered(o: dict[str, Any], keys: Any) -> dict[str, Any]:
         if value is None:
             copied.pop(lower_copies.of(user_key(key)), None)
         else:
-            copied[lower_copies.of(user_key(key))] = _as_text(value).lower()
+            copied[lower_copies.of(user_key(key))] = lower(_as_text(value))
     return copied
 
 

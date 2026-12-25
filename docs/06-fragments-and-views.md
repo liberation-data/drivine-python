@@ -116,7 +116,8 @@ q.employment_history.none(lambda it: it.role.eq("Lead"))
   it used the database's collation before, so `a, B, b` sorts as `B, a, b`, as on SQLite and Oracle. A date, a moment
   or a time is compared and ordered as Cypher compares it on every store.
 - `count`, `delete`, `delete_all` and `patch` take conditions too.
-- `eq_ignore_case` and `contains_ignore_case` lowercase the property, which no index reads. On a `CaseInsensitive`
+- `eq_ignore_case` and `contains_ignore_case` lowercase the property and the value in the statement, by the store's
+  `toLower()`, so both sides lower alike, as Neo4j does. No index reads a lowered property: on a `CaseInsensitive`
   field whose index ignores case, they compare with a lowercased copy instead, which the index serves: see below.
 - **Dates and times:** a comparison with a `date`, `datetime` or `time`, a cursor after one, and an order by one are
   the shared module's SQL on Oracle, Postgres and SQLite

@@ -527,10 +527,10 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "apsw", marker = "extra == 'sqlite'", specifier = ">=3.53.2" },
-    { name = "drivine-cypher-compiler", marker = "extra == 'compiler'", specifier = "==0.68.0" },
-    { name = "drivine-cypher-compiler", marker = "extra == 'oracle'", specifier = "==0.68.0" },
-    { name = "drivine-cypher-compiler", marker = "extra == 'postgres'", specifier = "==0.68.0" },
-    { name = "drivine-cypher-compiler", marker = "extra == 'sqlite'", specifier = "==0.68.0" },
+    { name = "drivine-cypher-compiler", marker = "extra == 'compiler'", specifier = "==0.70.0" },
+    { name = "drivine-cypher-compiler", marker = "extra == 'oracle'", specifier = "==0.70.0" },
+    { name = "drivine-cypher-compiler", marker = "extra == 'postgres'", specifier = "==0.70.0" },
+    { name = "drivine-cypher-compiler", marker = "extra == 'sqlite'", specifier = "==0.70.0" },
     { name = "falkordb", marker = "extra == 'falkordb'", specifier = ">=1.2" },
     { name = "neo4j", marker = "extra == 'neo4j'", specifier = ">=5.20" },
     { name = "oracledb", marker = "extra == 'oracle'", specifier = ">=3.0" },
@@ -555,13 +555,13 @@ dev = [
 
 [[package]]
 name = "drivine-cypher-compiler"
-version = "0.68.0"
+version = "0.70.0"
 source = { registry = "https://pypi.org/simple" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/bb/b4/2dd20a83e02a2837784df24bd19111c738dfd3731b6940d681104d51d8c9/drivine_cypher_compiler-0.68.0-py3-none-macosx_11_0_arm64.whl", hash = "sha256:db984576e87453ecd58259df4e36be3344069da4020790593a9198fd20fd2b6e", size = 5069571, upload-time = "2026-12-23T01:54:14.432Z" },
-    { url = "https://files.pythonhosted.org/packages/b7/0a/ea5d1a48912085d8079255460c366db53193690a8ae1cc0eb2146938fbb9/drivine_cypher_compiler-0.68.0-py3-none-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:1f63ebd74a2d911f80cacd5625f4cca92a4e497556304257ef5c1bfe5c8ab672", size = 5276406, upload-time = "2026-12-23T01:54:16.097Z" },
-    { url = "https://files.pythonhosted.org/packages/84/61/662d2266035b431dc36b435f8b07eb5a1739f33a27fe89f2a1833feea185/drivine_cypher_compiler-0.68.0-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:fc231d39ceae0980e397edbe921f876fedefb0dc3aaea18a56aa6ab9b4b94506", size = 5895550, upload-time = "2026-12-23T01:54:17.801Z" },
-    { url = "https://files.pythonhosted.org/packages/79/bb/a1a02e1df735be4b2344c4ece648e172e3d9843cb92b528650e35aff1ca8/drivine_cypher_compiler-0.68.0-py3-none-win_amd64.whl", hash = "sha256:006a3b47e14effbd5bfd5ab073be2e2af947260feafdcde34dce578932788b08", size = 5411799, upload-time = "2026-12-23T01:54:19.486Z" },
+    { url = "https://files.pythonhosted.org/packages/7e/3a/a226f7fefa97036d1b4f19bb29a3a8de9ade587770c153fd90ad692867f7/drivine_cypher_compiler-0.70.0-py3-none-macosx_11_0_arm64.whl", hash = "sha256:7253ee287bd965a7961f829bf6abb9029f39b5210779ff95ec5399a8975ad9c8", size = 5115529, upload-time = "2026-12-25T08:08:56.074Z" },
+    { url = "https://files.pythonhosted.org/packages/fa/f3/146a2a0e898292f13d512a5d27b0dec3ea81a94ad1c8017fe1106b8addec/drivine_cypher_compiler-0.70.0-py3-none-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:093ab3824e2f367a90f8e615e8d678aca6c8782da8895692cd6627059088c7c6", size = 5320066, upload-time = "2026-12-25T08:08:57.711Z" },
+    { url = "https://files.pythonhosted.org/packages/66/fd/750dc2e2329357f79a20cd3e7e52f721d713771d171fef602cf640ecf303/drivine_cypher_compiler-0.70.0-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:3059604124fb5e1426cdc638a91283c6b0f3b1b77cb79bede1f4b1072b7063eb", size = 5949369, upload-time = "2026-12-25T08:08:59.206Z" },
+    { url = "https://files.pythonhosted.org/packages/7d/b2/f54d4b71c6b7750d78a7d4f613d120aadd43966a4d258007fb6880affb77/drivine_cypher_compiler-0.70.0-py3-none-win_amd64.whl", hash = "sha256:dd224cebf1063a09a585652b4dd45983b8c90dac03c46ce6954e56b4c424d8e9", size = 5458229, upload-time = "2026-12-25T08:09:00.97Z" },
 ]
 
 [[package]]

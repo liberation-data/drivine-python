@@ -3,9 +3,10 @@
 """
 The shared module's SQLite extension, in the `drivine-cypher-compiler` wheel beside its compiler (`library_path()`,
 entry `sqlite3_drivinecypher_init`): the host functions compiled Cypher calls on SQLite, as drivine4j and Drivine for
-TypeScript run them, so all three compare, add, order, round, match and work out temporal values alike. host.yaml pins
-them. drivine-python registers the rest itself (see sqlite_functions): the write plan, deletes, lowercased copies,
-similarity, a statement's procedure, and the string and math functions the module leaves to each library.
+TypeScript run them, so all three compare, add, order, round, match, lower, upper and work out temporal values alike.
+host.yaml pins them. drivine-python registers the rest itself (see sqlite_functions): the write plan, deletes,
+lowercased copies, similarity, a statement's procedure, and the string and math functions the module leaves to each
+library.
 
 Loaded into each connection as it opens, into apsw's own SQLite, the one the process binds it to. The library keeps
 itself loaded once its runtime starts (the module's README, "Kept loaded"), so SQLite's close of a connection never
@@ -26,7 +27,7 @@ from drivine.drivine_error import DrivineError
 ENTRY = "sqlite3_drivinecypher_init"
 """The extension's entry point in the module's library."""
 
-HOST_VERSION = 10
+HOST_VERSION = 13
 """The version of the host functions' forms compiled SQL expects: the module's `SqliteFunctions.HOST_VERSION`."""
 
 PACKAGE = "drivine-cypher-compiler"

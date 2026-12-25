@@ -208,7 +208,7 @@ async def test_a_store_without_the_texts_float_says_what_to_do_until_a_providers
     assert str(failed.value) == (
         f"The graph '{name}' needs ensuring by a user with DDL rights: its function {name}_to_float, which "
         "toFloat() of a text calls, is missing (it came with the store layout drivine:18) - see "
-        "https://drivine.org/store-layout/21/"
+        "https://drivine.org/store-layout/22/"
     )
     # toFloat() of a number names no function, so it runs on such a store.
     assert await store.query(QuerySpecification[Any](cypher_statement("RETURN toFloat(1)"))) == [1]
@@ -544,7 +544,7 @@ async def test_a_user_who_may_only_read_a_store_an_earlier_layout_made_is_told_t
         assert str(failed.value) == (
             f"The graph '{name}' needs ensuring by a user with DDL rights: its function {name}_to_float, which "
             "toFloat() of a text calls, is missing (it came with the store layout drivine:18) - see "
-            "https://drivine.org/store-layout/21/"
+            "https://drivine.org/store-layout/22/"
         )
         assert getattr(failed.value.root_cause, "__cause__", None) is not None
     finally:

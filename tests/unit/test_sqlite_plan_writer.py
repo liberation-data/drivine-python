@@ -151,3 +151,52 @@ def test_a_dollar_named_propertys_copy_is_named_for_the_users_name_in_a_save_and
     assert filled == 1
     assert props("p2")["__drivine.lower.$mail"] == "bob@x"
     assert [it for it in props("p1") if it.startswith("__drivine.lower.")] == ["__drivine.lower.$mail"]
+
+
+def test_a_copy_is_lowered_by_the_modules_drivine_lower_in_a_save_a_patch_and_the_fill(db: apsw.Connection):
+    # The module's drivine_lower lowers as Java's toLowerCase(Locale.ROOT) and Neo4j's toLower() do, as compiled
+    # Cypher and a lookup lower what they compare a copy with (liberation-data/drivine-cypher-spec#916), by the
+    # Unicode tables of Neo4j's JVM (drivine-cypher-spec#939). U+A7CB and U+1C89 are capitals Unicode 16 lowers, as the
+    # module does, and Python 3.11 to 3.13's str.lower() leaves as they are: a copy lowered by it would differ there.
+    capital = "\ua7cb\u1c89"
+    small = "\u0264\u1c8a"
+    [(module,)] = db.execute("SELECT drivine_lower(?)", (f"{capital}İΑΣ",)).fetchall()
+    assert module == f"{small}i\u0307ας"
+    plan = WritePlan("sqlite")
+    shape = plan.shape(["Person"], "id")
+    plan.node(
+        shape,
+        "id",
+        "p1",
+        stored_key("p1", "sqlite"),
+        ["Person"],
+        NodeWrites(set={"mail": f"{capital}İΑΣ"}, lower=["mail"]),
+    )
+    plan.node(shape, "id", "p2", stored_key("p2", "sqlite"), ["Person"], NodeWrites(set={"mail": f"A{capital}"}))
+    written(db, plan)
+
+    def copy(id: str) -> Any:
+        [(held,)] = db.execute(f"SELECT props FROM {GRAPH.nodes} WHERE props ->> '$.id' = ?", (id,)).fetchall()
+        return json.loads(str(held)).get("__drivine.lower.mail")
+
+    assert copy("p1") == module
+    # A save of a node that is there, and a patch of it.
+    again = WritePlan("sqlite")
+    again.node(
+        again.shape(["Person"], "id"),
+        "id",
+        "p1",
+        stored_key("p1", "sqlite"),
+        ["Person"],
+        NodeWrites(set={"mail": f"B{capital}"}, lower=["mail"]),
+    )
+    written(db, again)
+    assert copy("p1") == f"b{small}"
+    patch = WritePlan("sqlite")
+    patch.patch(
+        patch.shape(["Person"], "id"), stored_key("p1", "sqlite"), "p1", "0", {"mail": f"C{capital}"}, [], ["mail"]
+    )
+    written(db, patch)
+    assert copy("p1") == f"c{small}"
+    [(filled,)] = db.execute("SELECT drivine_lower_copies(?, 'Person', 'mail', 100)", (GRAPH.name,)).fetchall()
+    assert filled == 1 and copy("p2") == f"a{small}"

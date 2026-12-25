@@ -556,12 +556,12 @@ dev = [
 [[package]]
 name = "drivine-cypher-compiler"
 version = "0.70.0"
-source = { registry = "wheels-070" }
+source = { registry = "https://pypi.org/simple" }
 wheels = [
-    { path = "drivine_cypher_compiler-0.70.0-py3-none-macosx_11_0_arm64.whl" },
-    { path = "drivine_cypher_compiler-0.70.0-py3-none-win_amd64.whl" },
-    { path = "drivine_cypher_compiler-0.70.0-py3-none-manylinux_2_17_aarch64.manylinux2014_aarch64.whl" },
-    { path = "drivine_cypher_compiler-0.70.0-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl" },
+    { url = "https://files.pythonhosted.org/packages/7e/3a/a226f7fefa97036d1b4f19bb29a3a8de9ade587770c153fd90ad692867f7/drivine_cypher_compiler-0.70.0-py3-none-macosx_11_0_arm64.whl", hash = "sha256:7253ee287bd965a7961f829bf6abb9029f39b5210779ff95ec5399a8975ad9c8", size = 5115529, upload-time = "2026-12-25T08:08:56.074Z" },
+    { url = "https://files.pythonhosted.org/packages/fa/f3/146a2a0e898292f13d512a5d27b0dec3ea81a94ad1c8017fe1106b8addec/drivine_cypher_compiler-0.70.0-py3-none-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:093ab3824e2f367a90f8e615e8d678aca6c8782da8895692cd6627059088c7c6", size = 5320066, upload-time = "2026-12-25T08:08:57.711Z" },
+    { url = "https://files.pythonhosted.org/packages/66/fd/750dc2e2329357f79a20cd3e7e52f721d713771d171fef602cf640ecf303/drivine_cypher_compiler-0.70.0-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:3059604124fb5e1426cdc638a91283c6b0f3b1b77cb79bede1f4b1072b7063eb", size = 5949369, upload-time = "2026-12-25T08:08:59.206Z" },
+    { url = "https://files.pythonhosted.org/packages/7d/b2/f54d4b71c6b7750d78a7d4f613d120aadd43966a4d258007fb6880affb77/drivine_cypher_compiler-0.70.0-py3-none-win_amd64.whl", hash = "sha256:dd224cebf1063a09a585652b4dd45983b8c90dac03c46ce6954e56b4c424d8e9", size = 5458229, upload-time = "2026-12-25T08:09:00.97Z" },
 ]
 
 [[package]]

@@ -70,9 +70,6 @@ dev = [
     "jsonschema>=4.23",
 ]
 
-# TEMP until 0.70.0 is on PyPI: the release run's wheels, in an untracked wheels-070/ beside this file.
-[tool.uv]
-find-links = ["wheels-070"]
 
 [build-system]
 requires = ["hatchling>=1.26"]

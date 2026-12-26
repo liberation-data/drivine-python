@@ -440,11 +440,12 @@ class TestLookups:
                 "n_.props, '$.\"__drivine.lower.email\"'",
                 '"Ada@X.com"',
             ),
-            # Postgres's is the module's fragment over the row `n_`: the copy compared, as JSON, with the value lowered,
-            # which the module binds as its JSON.
+            # Postgres's is the module's fragment over the row `n_`: the copy compared, as JSON, with the value lowered
+            # as compiled toLower() lowers it, not by the store's own lower() (drivine-cypher-spec#953), which the
+            # module binds as its JSON.
             (
                 PostgresBackend(PostgresGraph()),
-                "(n_.props -> '__drivine.lower.email') = to_jsonb(lower(",
+                "(n_.props -> '__drivine.lower.email') = to_jsonb(CASE WHEN",
                 '"Ada@X.com"',
             ),
         ],

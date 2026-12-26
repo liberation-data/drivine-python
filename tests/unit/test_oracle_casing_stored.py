@@ -63,8 +63,6 @@ from tests.unit.test_oracle_stored_functions import ora
 pytestmark = pytest.mark.usefixtures("now", "no_labelled_indexes", "module_casing")
 """Each test lets the time a session found to call no function is remembered pass when it says (see `now`)."""
 
-NEEDS_0_71 = "needs compiler 0.71.0 (drivine-cypher-spec#953)"
-
 
 class Named(NodeFragment, labels=["CasingNamed"]):
     id: Annotated[str, NodeId()]
@@ -496,7 +494,6 @@ async def test_the_plans_request_carries_the_flag_beside_the_store(monkeypatch: 
 # What only the real module of 0.71.0 gives.
 
 
-@pytest.mark.xfail(strict=True, reason=NEEDS_0_71)
 def test_the_real_module_writes_the_probe_and_both_lowerings(monkeypatch: pytest.MonkeyPatch):
     from drivine.backend import store_statements as statements
 
@@ -511,7 +508,6 @@ def test_the_real_module_writes_the_probe_and_both_lowerings(monkeypatch: pytest
     assert lowering("g", "x", True) == "g_lower(x)"
 
 
-@pytest.mark.xfail(strict=True, reason=NEEDS_0_71)
 def test_the_real_compiler_says_a_statement_calls_the_functions_and_writes_them_out_without_them(
     monkeypatch: pytest.MonkeyPatch,
 ):

@@ -208,7 +208,7 @@ class TestWrites:
         assert "PROCEDURE lower_node(p NUMBER, p_keys VARCHAR2) IS" in statement.text
         # Read and written as a CLOB, so a text past what a VARCHAR2 holds has its copy too (drivine4j#532).
         assert "        v CLOB;\n" in statement.text
-        assert "v := LOWER(o.get_clob(k));" in statement.text
+        assert "v := drivine_lower(o.get_clob(k));" in statement.text
         assert "IF v IS NULL OR LENGTH(v) = 0 THEN o.remove(" in statement.text
         assert '["display_name","email"]' in statement.bindings.values()
 

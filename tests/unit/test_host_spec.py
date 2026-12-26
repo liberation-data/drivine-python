@@ -151,9 +151,9 @@ async def test_pairs(case: dict[str, Any]) -> None:
     await held(held_pairs(case["name"]), f"{case['name']}: pairs", lambda: paired(case))
 
 
-def test_the_lowering_sqlites_record_holds_is_the_one_host_yaml_pins() -> None:
-    # SQLite's record of the lowercased copies holds the module's lowering, which host.yaml pins as drivine_lower's
-    # version: copies recorded with another are filled in again (drivine-cypher-spec#960).
+def test_the_lowering_each_sql_stores_record_holds_is_the_one_host_yaml_pins() -> None:
+    # Each SQL store's record of the lowercased copies holds the module's lowering, which host.yaml pins as
+    # drivine_lower's version: copies recorded with another are filled in again (drivine-cypher-spec#960).
     [lower] = [it for it in CASES if it["name"] == "drivine_lower"]
     assert lower["version"] == LOWERING
 

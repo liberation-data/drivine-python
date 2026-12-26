@@ -432,7 +432,7 @@ def prelude(graph: OracleGraph, declarations: Sequence[str], lowers: bool = Fals
     edges = graph.edges
     t = stamps.TOKEN
     declared = "\n".join(f"    {it}" for it in declarations)
-    lowering = f"\n\n{_lower_node(nodes)}" if lowers else ""
+    lowering = f"\n\n{_lower_node(nodes, f'{graph.name}_lower')}" if lowers else ""
     return f"""DECLARE
     v_offered VARCHAR2(40) := $x_stamp;
     v_root NUMBER;
@@ -602,12 +602,13 @@ def prelude(graph: OracleGraph, declarations: Sequence[str], lowers: bool = Fals
     END;{lowering}"""
 
 
-def _lower_node(nodes: str) -> str:
+def _lower_node(nodes: str, lower: str) -> str:
     """
     `lower_node`: writes on the node the lowercased copy of each property `p_keys`, a JSON array, names as the node
     holds it (see held_key), from what it holds, under the user's name (`__drivine.lower.$mail` for `$$mail`), and
-    removes the copy of one that holds nothing, which an empty text is on Oracle. Oracle lowercases it, as it lowercases
-    what a lookup compares the copy with: see lower_copies. It is called once a write's change is told, so
+    removes the copy of one that holds nothing, which an empty text is on Oracle. `lower`, the graph's `<graph>_lower`,
+    the module's function, lowercases it as compiled `toLower()` lowercases what a lookup compares the copy with, and as
+    a fill does (drivine-cypher-spec#960): see lower_copies. It is called once a write's change is told, so
     the copies are no part of it. The copy is read and written as a CLOB, so a text past what a VARCHAR2 holds has its
     copy too.
     """
@@ -628,7 +629,7 @@ def _lower_node(nodes: str) -> str:
             -- k is the property as the node holds it; its copy is named for the user's name, $mail for $$mail.
             c := '{lower_copies.PREFIX}' || CASE WHEN SUBSTR(k, 1, 2) = '$$' THEN SUBSTR(k, 2) ELSE k END;
             v := NULL;
-            IF o.has(k) AND NOT o.get(k).is_null THEN v := LOWER(o.get_clob(k)); END IF;
+            IF o.has(k) AND NOT o.get(k).is_null THEN v := {lower}(o.get_clob(k)); END IF;
             -- Oracle keeps an empty text as null, so an empty property has no copy.
             IF v IS NULL OR LENGTH(v) = 0 THEN o.remove(c);
             ELSE o.put(c, v); END IF;

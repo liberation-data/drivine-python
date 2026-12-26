@@ -13,7 +13,7 @@ from drivine.backend.backends import backend_for
 from drivine.backend.fragment_group import FragmentGroup
 from drivine.backend.graph_statement import GraphStatement
 from drivine.backend.matching_search import FullTextIndexLookup, MatchingSearch
-from drivine.backend.nearest_search import NearestSearch
+from drivine.backend.nearest_search import NearestSearch, VectorIndexLookup
 from drivine.backend.oracle import oracle_indexed_properties
 from drivine.backend.oracle.oracle_fragments import calls_casing
 from drivine.backend.page import Page
@@ -23,7 +23,7 @@ from drivine.backend.sql.node_ids import NO_NODE, lookup_id, read_back_key
 from drivine.backend.vector_writes import split_vectors
 from drivine.connection.database_type import DatabaseType
 from drivine.connection.transaction_mode import TransactionMode
-from drivine.cypher.shared_compiler import SearchIndex
+from drivine.cypher.shared_compiler import SearchIndex, VectorIndexFound
 from drivine.drivine_error import DrivineError
 from drivine.dsl.collection_sorts import sort_collections
 from drivine.dsl.condition import Where
@@ -371,10 +371,12 @@ class StatelessGraphObjectManager:
             _checked(depth) or {},
             await self._vector_table(label, searched.property, len(vector)),
             len(vector),
+            partition_label,
+            await self._vector_index(label, searched.property),
         )
         statement = await self._cased(lambda backend: backend.nearest(target, nearest))
         rows = await self.persistence_manager.query(
-            statement.spec({**values, "_vector": list(vector), "_threshold": threshold})
+            statement.spec({**values, statement.vector_parameter: list(vector), "_threshold": threshold})
         )
         return [Scored(self._mapped(target, row["value"]), row["score"]) for row in rows]
 
@@ -451,6 +453,17 @@ class StatelessGraphObjectManager:
             return None
         rows = await self.persistence_manager.query(statement(label, property, dimensions).spec())
         return rows[0] if rows else None
+
+    async def _vector_index(self, label: str, property: str) -> VectorIndexFound | None:
+        """
+        On SQLite, what the catalog records of the vector index over the label's property: the size it was made for, and
+        its side table of packed embeddings where it has one, which the search then reads. None elsewhere.
+        """
+        lookup = getattr(self.backend, "vector_index", None)
+        if lookup is None:
+            return None
+        found: VectorIndexLookup = lookup(label, property)
+        return found.found(await self.persistence_manager.query(found.statement.spec()))
 
     async def _full_text_index(self, label: str, properties: Sequence[str]) -> SearchIndex | None:
         """What the store's catalog records of the full-text index over the label's properties, where it keeps one."""

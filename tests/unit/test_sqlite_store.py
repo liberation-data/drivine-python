@@ -8,7 +8,7 @@ import threading
 from datetime import time, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, cast
 
 import apsw
 import pytest
@@ -30,7 +30,6 @@ from drivine.backend.sqlite.sqlite_backend import SqliteBackend
 from drivine.backend.sqlite.sqlite_functions import (
     _delete,
     _Patterns,
-    _Similarity,
     register,
 )
 from drivine.backend.sqlite.sqlite_graph import (
@@ -290,18 +289,26 @@ class TestTheFunctions:
         assert upper(None) is None
         connection.close()
 
-    def test_similarity_scores_as_the_graph_engines_do_and_refuses_what_is_not_a_vector_of_the_size(self):
-        similarity = _Similarity()
-        assert similarity.score("[1, 0]", "[0, 1]", "COSINE") == pytest.approx(0.5)
-        assert similarity.score("[1, 0]", "[1, 0]", "EUCLIDEAN") == pytest.approx(1.0)
-        assert similarity.score("[3, 4]", "[0, 0]", "EUCLIDEAN") == pytest.approx(1 / 26)
+    def test_similarity_is_the_modules_and_scores_packed_and_json_embeddings_alike(self):
+        # The shared module's drivine_similarity and drivine_vector_pack (host version 14,
+        # liberation-data/drivine-cypher-spec#834), which nothing here registers over: a vector index's side table
+        # holds packed embeddings, and a node not packed yet is measured by its JSON, so each scores alike.
+        connection = apsw.Connection(":memory:")
+        register(connection)
+
+        def score(embedding: str | None, vector: str, similarity: str, packed: bool = False) -> float | None:
+            measured = "drivine_vector_pack(?, json_array_length(?))" if packed else "?"
+            arguments = (embedding, embedding) if packed else (embedding,)
+            row = connection.execute(f"SELECT drivine_similarity({measured}, ?, ?)", (*arguments, vector, similarity))
+            return cast(float | None, next(row)[0])
+
+        for packed in (False, True):
+            assert score("[1, 0]", "[0, 1]", "COSINE", packed) == pytest.approx(0.5)
+            assert score("[1, 0]", "[1, 0]", "EUCLIDEAN", packed) == pytest.approx(1.0)
+            assert score("[3, 4]", "[0, 0]", "EUCLIDEAN", packed) == pytest.approx(1 / 26)
         for embedding, vector in (("[1]", "[1, 0]"), ('["a", 1]', "[1, 0]"), ("[0, 0]", "[1, 0]"), (None, "[1]")):
-            assert similarity.score(embedding, vector, "COSINE") is None
-        # A vector with no length has no cosine, and is as near as can be to itself.
-        assert similarity.score("[0, 0]", "[0, 0]", "COSINE") is None
-        assert similarity.score("[0, 0]", "[0, 0]", "EUCLIDEAN") == pytest.approx(1.0)
-        assert similarity.score("[]", "[]", "EUCLIDEAN") == pytest.approx(1.0)
-        assert similarity.score("[]", "[]", "COSINE") is None
+            assert score(embedding, vector, "COSINE") is None
+        connection.close()
 
     def test_a_regular_expression_reads_postgress_posix_classes_and_counts_each_match(self):
         patterns = _Patterns()

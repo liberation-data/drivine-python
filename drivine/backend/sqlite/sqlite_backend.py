@@ -9,7 +9,7 @@ from drivine.backend.fragment_group import FragmentGroup
 from drivine.backend.graph_statement import GraphStatement
 from drivine.backend.matched_node import MatchedNode
 from drivine.backend.matching_search import FullTextIndexLookup, MatchingSearch
-from drivine.backend.nearest_search import NearestSearch
+from drivine.backend.nearest_search import NearestSearch, VectorIndexLookup
 from drivine.backend.page import Page
 from drivine.backend.postgres.postgres_save_builder import PostgresSaveBuilder
 from drivine.backend.postgres.postgres_statement import PostgresStatement
@@ -37,7 +37,7 @@ from drivine.backend.sqlite.sqlite_groups import SqliteGroups
 from drivine.backend.sqlite.sqlite_search import SqliteSearch
 from drivine.backend.sqlite.sqlite_views import SqliteViews
 from drivine.backend.store_statements import StampAndMarker
-from drivine.cypher.shared_compiler import SearchIndex, full_text_index_lookup
+from drivine.cypher.shared_compiler import SearchIndex, VectorIndexFound, full_text_index_lookup
 from drivine.drivine_error import DrivineError
 from drivine.dsl.query import Query
 from drivine.dsl.rendered_query import RenderedQuery
@@ -251,6 +251,23 @@ class SqliteBackend:
     def nearest(self, target: TargetModel, search: NearestSearch) -> GraphStatement:
         return PostgresStatement.of(SqliteSearch(self.graph).nearest(target, search))
 
+    def vector_index(self, label: str, property: str) -> VectorIndexLookup:
+        """
+        What the catalog records of the vector index over the label's property: the size it was made for, and its side
+        table of packed embeddings where the record names one and the table and its queue are there. An index made by an
+        earlier version is its record alone, and one whose table was dropped by hand is searched as one, through each
+        node's JSON (liberation-data/drivine-cypher-spec#834). No row where there is no index.
+        """
+        statement = PostgresStatement(
+            "SELECT CAST(c.details ->> '$.dimensions' AS INTEGER) AS \"dimensions\", "
+            "CASE WHEN c.object_name IS NOT NULL AND (SELECT COUNT(*) FROM sqlite_master m "
+            "WHERE m.type = 'table' AND m.name IN (c.object_name, c.object_name || '_q')) = 2 "
+            f'THEN c.object_name END AS "table" FROM {self.graph.catalog} c '
+            "WHERE c.kind = $kind AND c.label = $label AND c.properties = $properties",
+            {"kind": "VECTOR_INDEX", "label": label, "properties": to_json([property])},
+        )
+        return VectorIndexLookup(statement, _vector_index_found)
+
     def full_text_index(self, label: str, properties: Sequence[str]) -> FullTextIndexLookup | None:
         """
         The FTS5 table the full-text index was made as, by the shared module's lookup of the catalog: one row where it,
@@ -446,3 +463,11 @@ class SqliteBackend:
 def id_json(id: Any) -> str:
     """An id as the JSON text a node on SQLite holds it as, as a save writes it (see value_layout.write)."""
     return to_json(write(id, "sqlite"))
+
+
+def _vector_index_found(rows: Sequence[Any]) -> VectorIndexFound | None:
+    """The index a catalog row says is made, or None where there is no row."""
+    if not rows:
+        return None
+    row = rows[0]
+    return VectorIndexFound(row.get("dimensions"), row.get("table"))

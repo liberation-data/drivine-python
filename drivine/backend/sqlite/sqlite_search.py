@@ -8,20 +8,18 @@ from drivine.backend.graph_statement import FullTextCatchUp, GraphStatement
 from drivine.backend.matching_search import MatchingSearch, searched_labels
 from drivine.backend.nearest_search import NearestSearch
 from drivine.backend.sql.fragments import FRAGMENT_ROOT_ROW as ROW
-from drivine.backend.sql.sql_graph import sql_text
 from drivine.backend.sqlite.sqlite_graph import (
     JSON_ROWS,
-    SIMILARITY,
     SqliteGraph,
     column,
     has_labels,
     json_type,
-    json_value,
     node_document,
     path,
 )
 from drivine.backend.sqlite.sqlite_views import SqliteViews
-from drivine.cypher.shared_compiler import full_text_search
+from drivine.cypher.shared_compiler import VectorIndexFound, VectorSearchPlan, full_text_search, vector_search
+from drivine.drivine_error import DrivineError
 from drivine.model.graph_view_model import GraphViewModel
 from drivine.model.target_model import TargetModel
 
@@ -48,13 +46,55 @@ class SqliteSearch:
         self.graph = graph
 
     def nearest(self, target: TargetModel, search: NearestSearch) -> GraphStatement:
-        score = f"{SIMILARITY}({json_value('c', search.property)}, $_vector, {sql_text(search.similarity)})"
-        candidates = (
-            f"SELECT k.nid, k.score FROM (SELECT c.nid, {score} AS score FROM {self.graph.nodes} c WHERE "
-            f"{has_labels('c', [search.label])} AND {holds('c', search.property, search.dimensions)}) k "
-            f"WHERE k.score IS NOT NULL ORDER BY k.score DESC, k.nid LIMIT {search.k}"
+        """
+        The search, as the shared module plans it (its `vector` request): its candidates, each a node row and its score,
+        nearest first, filtered and trimmed here. Where the index's record names its side table of packed embeddings
+        (`search.index`), the statement reads it, and carries the plan's catch-up, which the connection runs first, and
+        the same search planned through each node's JSON, which it runs where the catch-up can't write (see
+        FullTextCatchUp, liberation-data/drivine-cypher-spec#834).
+        """
+        planned = self.nearest_plan(target, search)
+        statement = self._ranked(
+            target,
+            planned.statement,
+            search.where,
+            search.threshold,
+            search.limit,
+            search.depth,
+            planned.parameters,
         )
-        return self._scored(target, candidates, search.where, search.threshold, search.limit, search.depth)
+        statement = replace(statement, vector_parameter=planned.vector)
+        if planned.behind is None:
+            return statement
+        index = search.index
+        without = replace(search, index=VectorIndexFound(index.dimensions) if index is not None else None)
+
+        def through_json() -> GraphStatement:
+            # The query vector is bound once, under the name of the plan run first.
+            replanned = self.nearest(target, without)
+            if replanned.vector_parameter != planned.vector:
+                raise DrivineError("The vector search through each node's JSON binds its vector under another name.")
+            return replanned
+
+        return replace(statement, catch_up=FullTextCatchUp(planned.behind, planned.catch_up, through_json))
+
+    def nearest_plan(self, target: TargetModel, search: NearestSearch) -> VectorSearchPlan:
+        """The module's plan of the search's candidates: see `nearest`."""
+        root = target.root if isinstance(target, GraphViewModel) else target
+        if search.dimensions is None:
+            raise DrivineError("A vector search on SQLite needs the size of the vector searched for.")
+        return vector_search(
+            "SQLITE",
+            self.graph.name,
+            root.labels,
+            search.property,
+            search.similarity,
+            search.dimensions,
+            search.limit if search.limit is not None else search.k,
+            search.k if search.limit is not None else None,
+            search.partition_label,
+            search.index,
+        )
 
     def matching(self, target: TargetModel, search: MatchingSearch) -> GraphStatement:
         """
@@ -114,6 +154,41 @@ class SqliteSearch:
                 ]
             ),
             {**(bindings or {}), **views.fragments.parameters},
+        )
+
+    def _ranked(
+        self,
+        target: TargetModel,
+        candidates: str,
+        where: str | None,
+        threshold: bool,
+        limit: int | None,
+        depth: Mapping[str, int],
+        bindings: Mapping[str, Any],
+    ) -> GraphStatement:
+        """
+        The hits of candidates that are node rows already, `nid`, `labels`, `props`, `stamp` and `score`, as the
+        module's vector search gives them: read as the root's row, `n_`, without the node table again.
+        """
+        views = SqliteViews(self.graph, depth)
+        filters = [
+            *(views.requirements(target, ROW) if isinstance(target, GraphViewModel) else []),
+            *([f"{ROW}.score >= $_threshold"] if threshold else []),
+            *([f"({where})"] if where else []),
+        ]
+        value = views.document(target, ROW) if isinstance(target, GraphViewModel) else node_document(ROW)
+        return GraphStatement(
+            "\n".join(
+                [
+                    JSON_ROWS,
+                    f"SELECT json_object('value', json({value}), 'score', {ROW}.score) AS \"result\"",
+                    f"FROM ({candidates}) {ROW}",
+                    *([f"WHERE {' AND '.join(filters)}"] if filters else []),
+                    f"ORDER BY {ROW}.score DESC, {ROW}.nid",
+                    *([f"LIMIT {limit}"] if limit is not None else []),
+                ]
+            ),
+            {**bindings, **views.fragments.parameters},
         )
 
 

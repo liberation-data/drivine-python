@@ -58,8 +58,9 @@ from drivine.backend.postgres.postgres_save_statement import PostgresSaveStateme
 from drivine.backend.postgres.postgres_write_statement import PostgresWriteStatement
 from drivine.backend.sqlite.sqlite_backend import SqliteBackend
 from drivine.backend.sqlite.sqlite_graph import SqliteGraph
+from drivine.backend.sqlite.sqlite_search import SqliteSearch
 from drivine.connection.database_type import DatabaseType
-from drivine.cypher.shared_compiler import SearchIndex
+from drivine.cypher.shared_compiler import SearchIndex, VectorIndexFound
 from drivine.dsl.lower_copy_lookups import lowered_where
 from drivine.dsl.query import Query
 from drivine.manager.group_query import GroupQuery
@@ -223,12 +224,27 @@ def sqlite_statements() -> dict[str, str]:
     `drivine_write`, which carries out the plan Postgres's function does, so its plan is written too.
     """
     backend = SqliteBackend(SqliteGraph())
+    search = SqliteSearch(backend.graph)
     person = ModelRegistry().fragment(Person)
+    indexed = NearestSearch(
+        "Person",
+        "embedding",
+        "EUCLIDEAN",
+        20,
+        limit=5,
+        dimensions=3,
+        index=VectorIndexFound(3, "drivine_v2_Personembedding_1a2b3c"),
+    )
+    partition = NearestSearch(
+        "Tenant", "embedding", "COSINE", 5, dimensions=3, partition_label="Tenant", index=VectorIndexFound(3)
+    )
     return {
         **with_plans(written_cases(backend, SQLITE_WHERE, True)),
-        "Person.nearest.sized": backend.nearest(
-            person, NearestSearch("Person", "embedding", "COSINE", 5, dimensions=3)
-        ).text,
+        "Person.nearest.indexed": backend.nearest(person, indexed).text,
+        "Person.nearest.indexed.request": search.nearest_plan(person, indexed).request,
+        "Person.nearest.partition": backend.nearest(person, partition).text,
+        "Person.nearest.partition.request": search.nearest_plan(person, partition).request,
+        "Person.vectorIndex": backend.vector_index("Person", "embedding").statement.text,
     }
 
 
@@ -295,14 +311,18 @@ def written_cases(backend: GraphBackend, where: str, orphans: bool) -> dict[str,
 
 
 def searches(registry: ModelRegistry, backend: GraphBackend, where: str) -> dict[str, GraphStatement]:
-    """The vector and full-text searches TypeScript's golden test writes, written alike."""
+    """
+    The vector and full-text searches TypeScript's golden test writes, written alike. On SQLite, whose search the
+    module plans for the size of the vector searched for, by a vector of 3, as load_nearest gives it.
+    """
     person, career = registry.fragment(Person), registry.view(PersonCareer)
-    vector = NearestSearch("Person", "embedding", "COSINE", 5)
+    size = 3 if isinstance(backend, SqliteBackend) else None
+    vector = NearestSearch("Person", "embedding", "COSINE", 5, dimensions=size)
     text = MatchingSearch("Person", ("name", "bio"), 10, text="graph database")
     return {
         "Person.nearest": backend.nearest(person, vector),
         "Person.nearest.filtered": backend.nearest(
-            person, NearestSearch("Person", "embedding", "EUCLIDEAN", 20, where, True, 5)
+            person, NearestSearch("Person", "embedding", "EUCLIDEAN", 20, where, True, 5, dimensions=size)
         ),
         "PersonCareer.nearest": backend.nearest(career, vector),
         "Person.matching": backend.matching(person, text),

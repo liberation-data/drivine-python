@@ -511,6 +511,96 @@ def full_text_index_lookup(store: SharedStore, graph: str, label: str, propertie
     return SearchPlan(sql, decoded(answer.get("parameters") or {})) if isinstance(sql, str) else None
 
 
+@dataclass(frozen=True)
+class VectorIndexFound:
+    """
+    What a SQLite store's catalog records of the vector index over a label's property, as the module's vector request
+    gives it (`index`): the size of the embeddings it was made for, and, where the record names its side table of
+    packed embeddings and the table and its queue are there, the table (liberation-data/drivine-cypher-spec#834). An
+    index made by an earlier version is its record alone, `table` None, and a search of it measures each node's JSON.
+    """
+
+    dimensions: int | None = None
+    table: str | None = None
+
+    def written(self) -> dict[str, Any]:
+        """The index as the request has it: what was found, and nothing that wasn't."""
+        found = {"dimensions": self.dimensions, "table": self.table}
+        return {key: it for key, it in found.items() if it is not None}
+
+
+@dataclass(frozen=True)
+class VectorSearchPlan:
+    """
+    A nearest search as the module writes it on a SQL store (its README, "Vector search"): one query of the candidates,
+    each node's `nid`, `labels`, `props`, `stamp` and `score`, nearest first, which the library filters and trims
+    without reading the node table again. `vector` names the parameter the query vector is bound under, which the
+    caller binds beside `parameters`. On SQLite, where the statement reads the index's side table, `behind` and
+    `catch_up` bring the table up to date first, as a full-text search's do its FTS5 table (see SearchPlan). `request`
+    is the request asked, as sent.
+    """
+
+    statement: str
+    parameters: dict[str, Any]
+    vector: str
+    request: str
+    behind: str | None = None
+    catch_up: tuple[str, ...] = ()
+
+
+def vector_search(
+    store: SearchStore,
+    graph: str,
+    labels: Sequence[str],
+    property: str,
+    similarity: str,
+    size: int,
+    top_k: int,
+    search_k: int | None = None,
+    partition_label: str | None = None,
+    index: VectorIndexFound | None = None,
+) -> VectorSearchPlan:
+    """
+    The nearest search the module's `vector` request asks of `store`, over the graph named `graph`: drivine4j's
+    statement, byte for byte. `labels` are the root's, `size` the length of the vector searched for, `top_k` how many
+    the search keeps, and `search_k`, where given, how many the index is asked for before the filters. A partition's
+    search gives its label as `partition_label`. What the module warns of is logged; a request it refuses is a
+    DrivineError of its refusal.
+    """
+    vector: dict[str, Any] = {
+        "labels": list(labels),
+        "property": property,
+        "similarity": similarity,
+        "size": size,
+        "topK": top_k,
+    }
+    if search_k is not None:
+        vector["searchK"] = search_k
+    if partition_label is not None:
+        vector["partitionLabel"] = partition_label
+    if index is not None and index.written():
+        vector["index"] = index.written()
+    request = json.dumps(
+        {"store": store.lower(), "graph": {"name": graph}, "vector": vector}, ensure_ascii=False, separators=(",", ":")
+    )
+    answer: dict[str, Any] = json.loads(_compiler(lambda: search_not_installed(store))(request))
+    if "refusal" in answer:
+        raise DrivineError(answer["refusal"])
+    if "error" in answer:
+        raise DrivineError(f"The vector search can't be asked of the shared module: {answer['error']}")
+    warnings: list[str] = answer.get("warnings") or []
+    for warning in warnings:
+        logger.debug(warning)
+    statement, named = answer.get("sql"), answer.get("vector")
+    if not isinstance(statement, str) or not isinstance(named, str):
+        raise DrivineError(f"The vector search on {store.lower()} gave no statement.")
+    behind = answer.get("behind")
+    catch_up: list[str] = answer.get("catchUp") or []
+    if (behind is None) != (not catch_up):
+        raise DrivineError(f"The vector search on {store.lower()} gave a catch-up without its check, or one alone.")
+    return VectorSearchPlan(statement, decoded(answer.get("parameters") or {}), named, request, behind, tuple(catch_up))
+
+
 def module_answer(request: Mapping[str, Any], store: str) -> dict[str, Any]:
     """
     The module's answer to a request of its JSON entry that is no statement's: the store's own statements, a layout's

@@ -269,8 +269,10 @@ class StatelessGraphObjectManager:
             )
         page = Page(rendered.order_by, rendered.skip, rendered.limit)
         if isinstance(target, GraphViewModel):
-            statement = self.backend.load_all_views(
-                target, rendered.where, rendered.depth, page, rendered.labels_tested
+            statement = await self._cased(
+                lambda backend: backend.load_all_views(
+                    target, rendered.where, rendered.depth, page, rendered.labels_tested
+                )
             )
             rows = await self.persistence_manager.query(statement.spec(rendered.bindings))
             views = [self.mapper.view(target, row) for row in rows]
@@ -292,7 +294,7 @@ class StatelessGraphObjectManager:
         if id is NO_NODE:
             return None
         if isinstance(target, GraphViewModel):
-            statement = self.backend.load_view(target, depth)
+            statement = await self._cased(lambda backend: backend.load_view(target, depth))
         else:
             statement = self.backend.load_fragment(target)
         rows = await self.persistence_manager.query(statement.spec({"id": id}))
@@ -312,7 +314,9 @@ class StatelessGraphObjectManager:
         where = await self._lookups(where, target)
         rendered = await self._rendered(target, where, bindings, Query(), await self._filter_indexes(where))
         if isinstance(target, GraphViewModel):
-            statement = self.backend.count_views(target, rendered.where, None, rendered.labels_tested)
+            statement = await self._cased(
+                lambda backend: backend.count_views(target, rendered.where, None, rendered.labels_tested)
+            )
         else:
             statement = self.backend.count_fragments(target, rendered.where, rendered.labels_tested)
         return await self.persistence_manager.get_one(statement.spec(rendered.bindings))
@@ -356,21 +360,19 @@ class StatelessGraphObjectManager:
                 f"search_k must be a whole number of at least top_k ({top_k}): a narrower search only loses hits."
             )
         label = partition_label or root.labels[0]
-        statement = self.backend.nearest(
-            target,
-            NearestSearch(
-                label,
-                searched.property,
-                searched.similarity,
-                search_k if search_k is not None else top_k,
-                predicate,
-                threshold is not None,
-                top_k if search_k is not None else None,
-                _checked(depth) or {},
-                await self._vector_table(label, searched.property, len(vector)),
-                len(vector),
-            ),
+        nearest = NearestSearch(
+            label,
+            searched.property,
+            searched.similarity,
+            search_k if search_k is not None else top_k,
+            predicate,
+            threshold is not None,
+            top_k if search_k is not None else None,
+            _checked(depth) or {},
+            await self._vector_table(label, searched.property, len(vector)),
+            len(vector),
         )
+        statement = await self._cased(lambda backend: backend.nearest(target, nearest))
         rows = await self.persistence_manager.query(
             statement.spec({**values, "_vector": list(vector), "_threshold": threshold})
         )
@@ -424,19 +426,17 @@ class StatelessGraphObjectManager:
                 else f"{root.type.__name__} declares no FullTextIndex to search."
             )
         _check_top_k(top_k)
-        statement = self.backend.matching(
-            target,
-            MatchingSearch(
-                root.labels[0],
-                chosen,
-                top_k,
-                predicate,
-                threshold is not None,
-                _checked(depth) or {},
-                text=text,
-                index=await self._full_text_index(root.labels[0], chosen),
-            ),
+        matching = MatchingSearch(
+            root.labels[0],
+            chosen,
+            top_k,
+            predicate,
+            threshold is not None,
+            _checked(depth) or {},
+            text=text,
+            index=await self._full_text_index(root.labels[0], chosen),
         )
+        statement = await self._cased(lambda backend: backend.matching(target, matching))
         rows = await self.persistence_manager.query(statement.spec({**values, "_threshold": threshold}))
         return [Scored(self._mapped(target, row["value"]), row["score"]) for row in rows]
 
@@ -801,6 +801,19 @@ class StatelessGraphObjectManager:
             if inline is not None:
                 written, values = inline.render_where(where, target_, self._labels)
         return written, {**(bindings or {}), **values}
+
+    async def _cased(self, build: Callable[[Any], GraphStatement]) -> GraphStatement:
+        """
+        The statement `build` writes with the backend, written again with the backend that writes the casing out where
+        the fragments in it, a view's own among them (a path ordered by a hop's property), call the Oracle graph's
+        functions of casing and the session may not call them (see `_casing`).
+        """
+        statement = build(self.backend)
+        if statement.calls is not None and statement.calls.casing:
+            inline = await self._casing()
+            if inline is not None:
+                return build(inline)
+        return statement
 
     async def _casing(self) -> Any | None:
         """

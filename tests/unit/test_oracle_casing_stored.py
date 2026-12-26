@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import logging
+import sys
 from collections import OrderedDict
 from collections.abc import Callable, Mapping
 from typing import Annotated, Any
@@ -54,6 +55,7 @@ from drivine.schema.schema_executor import SchemaExecutor
 from drivine.schema.schema_grammar import schema_grammar_for
 from drivine.schema.schema_plan_driver import run_plan
 from drivine.sync.connection.oracle.oracle_connection import OracleConnection as SyncOracleConnection
+from tests.models import ActorStats
 from tests.unit.conftest import casing_probe, inline_lowering
 from tests.unit.test_oracle_era_functions import Session, a_graph, connection, now  # noqa: F401
 from tests.unit.test_oracle_stored_functions import ora
@@ -71,6 +73,10 @@ class Named(NodeFragment, labels=["CasingNamed"]):
 
 def labels(it: type) -> list[str]:
     return ModelRegistry().fragment(it).labels
+
+
+CASED = ("toLower(",)
+"""What a request's statement or fragment holds where the fake compiler (`compiler_casing`) has it case a text."""
 
 
 @pytest.fixture
@@ -91,7 +97,7 @@ def compiler_casing(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
             answer: dict[str, Any] = json.loads(compile_(request))
             graph: dict[str, Any] = given.get("graph") or {}
             text = json.dumps(given.get("fragment") or given.get("cypher"))
-            if given.get("store") == "oracle" and graph.get("casingStored", True) and "toLower(" in text:
+            if given.get("store") == "oracle" and graph.get("casingStored", True) and any(it in text for it in CASED):
                 answer["storedFunctions"] = {**(answer.get("storedFunctions") or {}), "casing": True}
                 if "sql" in answer:
                     answer["sql"] = f"{answer['sql']} /* {graph['name']}_lower( */"
@@ -270,6 +276,29 @@ async def test_a_backend_without_casing_compiles_its_fragments_with_the_flag_off
     written, _ = OracleBackend(OracleGraph("g")).without_casing().render_where(where, model, labels)
     assert casing_flags(compiler_casing) == [True, False]
     assert "/*drivine:calls casing*/" not in written
+
+
+@pytest.mark.parametrize("casing", ["found", 904])
+async def test_a_views_own_fragments_are_written_with_the_casing_out_where_the_session_may_not_call_them(
+    monkeypatch: pytest.MonkeyPatch, compiler_casing: list[dict[str, Any]], casing: int | str
+):
+    # A view's path ordered by a hop's property is a fragment of the view's own (SqlViews), compiled with the session's
+    # flag as the DSL's are: here the fake module has every order fragment case its key, as one by a lowered key would.
+    monkeypatch.setattr(sys.modules[__name__], "CASED", ('"order"',))
+    g = a_graph()
+    session = Session(casing=(casing,))
+    gom, recording = manager(session, g)
+    await gom.load(ActorStats, "a1")
+    stored = casing == "found"
+    # Written with the flag on, and, where the session may not call the functions, written again with it off.
+    flags = casing_flags(compiler_casing)
+    if stored:
+        assert flags and all(flags)
+    else:
+        assert True in flags and flags[flags.index(False) :] == [False] * (len(flags) - flags.index(False))
+    (spec,) = recording.specs
+    assert (spec.stored_functions is not None and spec.stored_functions.casing) == stored
+    assert session.checks == [casing_probe(g)]
 
 
 # The save's block and the fill of the lowercased copies: both forms, the session runs the one it may.

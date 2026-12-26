@@ -33,8 +33,10 @@ class OracleSearch:
     ask for (see oracle_fragments).
     """
 
-    def __init__(self, graph: OracleGraph) -> None:
+    def __init__(self, graph: OracleGraph, casing_stored: bool = True) -> None:
+        """`casing_stored` false writes its views' fragments with the casing written out (see OracleBackend)."""
         self.graph = graph
+        self.casing_stored = casing_stored
 
     def nearest(self, target: TargetModel, search: NearestSearch) -> GraphStatement:
         metric = "COSINE" if search.similarity == "COSINE" else "EUCLIDEAN_SQUARED"
@@ -88,7 +90,7 @@ class OracleSearch:
         bindings: Mapping[str, Any] | None = None,
     ) -> GraphStatement:
         root = target.root if isinstance(target, GraphViewModel) else target
-        views = OracleViews(self.graph, depth)
+        views = OracleViews(self.graph, depth, self.casing_stored)
         row = FRAGMENT_ROOT_ROW
         filters = [
             has_labels(row, root.labels),

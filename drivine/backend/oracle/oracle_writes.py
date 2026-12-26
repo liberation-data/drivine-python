@@ -78,7 +78,8 @@ class OracleWrites:
             ],
         )
         text, calls = called(block.text, self.graph.name)
-        return _Patch(text, block.bindings, calls=calls)
+        inline = called(block.casing_inline, self.graph.name)[0] if block.casing_inline is not None else None
+        return _Patch(text, block.bindings, calls=calls, casing_inline=inline)
 
     def patch_many(self, model: FragmentModel) -> GraphStatement:
         """
@@ -119,7 +120,7 @@ class OracleWrites:
                 'OPEN c FOR SELECT column_value AS "result:json" FROM TABLE(v_out);',
             ],
         )
-        return _RowOrderedPatch(block.text, block.bindings)
+        return _RowOrderedPatch(block.text, block.bindings, casing_inline=block.casing_inline)
 
     def fragment_batch(self, groups: Sequence[FragmentGroup], options: SaveOptions) -> GraphStatement:
         """
@@ -327,14 +328,18 @@ class OracleWrites:
     ) -> GraphStatement:
         lines = "\n".join(f"    {it}" for it in body)
         lowers, self._lowers = self._lowers, False
-        text = f"""{prelude(self.graph, declarations, lowers)}
+
+        def text(casing_stored: bool) -> str:
+            return f"""{prelude(self.graph, declarations, lowers, casing_stored)}
 BEGIN
 {lines}
     DBMS_SQL.RETURN_RESULT(c);
 END;"""
+
         taken = {**self._pending, **(bindings or {}), "x_stamp": stamps.fresh()}
         self._pending.clear()
-        return GraphStatement(text, taken)
+        # Written twice where it lowers a copy: the session runs the one it may (see GraphStatement.casing_inline).
+        return GraphStatement(text(True), taken, casing_inline=text(False) if lowers else None)
 
 
 @dataclass(frozen=True)

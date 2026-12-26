@@ -77,6 +77,12 @@ class LowerCopyStatements:
     by, and one that holds another, or none, is filled in again: each SQL store's. A store lowering by its own rules
     holds none: a stamp written while it does would read as current once its copies move to the module's lowering.
     """
+    fill_casing_inline: Callable[[str, str, int], str] | None = None
+    """
+    `fill` as written for a session that may not call the graph's functions of casing, which `fill` calls: on Oracle,
+    the same fill with the lowering written out (drivine-cypher-spec#919). The connection runs the one its session may
+    (see GraphStatement.casing_inline). None where `fill` calls none.
+    """
 
 
 def lowered_entry(label: str, property: str) -> str:

@@ -33,6 +33,7 @@ from drivine.cypher.sql.compiled_cypher import CompiledCypher
 from drivine.drivine_error import DrivineError
 from drivine.logger import log_statement
 from drivine.query.query_specification import QuerySpecification
+from drivine.query.statement import Statement
 
 T = TypeVar("T")
 
@@ -152,7 +153,9 @@ class OracleConnection(Connection):
         session may not call it (see `_callable`). A refusal as a row reaches it calls the graph's `<graph>_fail`, so
         Oracle fails with ORA-20419 and the compiler's message rather than ORA-01722 (drivine-cypher-spec#400), where
         the session may call it. A statement that may search a vector index is compiled knowing the graph's (see
-        vector_index_catalog).
+        vector_index_catalog). One that calls the graph's functions of casing, as `toLower()` and `toUpper()` do, is
+        compiled again with the casing written out where the session may not call them, and the object manager's own
+        statement that lowers a copy by them runs as written so (`casing_inline`, drivine-cypher-spec#919).
         """
         if self.cypher_refusal and finalized.statement is not None and finalized.statement.language == "CYPHER":
             raise DrivineError(self.cypher_refusal, finalized)
@@ -168,13 +171,18 @@ class OracleConnection(Connection):
         if compiled is None:
             if finalized.stored_functions is not None:
                 await self._callable(finalized.stored_functions, finalized)
+            statement = finalized.statement
+            if finalized.casing_inline is not None and statement is not None and not await self._calls("casing"):
+                # Written again by the object manager with the lowering written out, never rewritten here.
+                finalized.statement = Statement(finalized.casing_inline, statement.language)
             return sql
         # Each is asked of apart: a store an earlier version made may have the one and not the others.
         nulls_equal = not compiled.calls_stored_nulls_equal or await self._calls_nulls_equal()
         era = not compiled.calls_stored_era or await self._calls_era()
         arithmetic = not compiled.calls_stored_temporal_arithmetic or await self._calls("temporal_arithmetic")
         fail = not compiled.calls_stored_fail or await self._calls("fail")
-        if nulls_equal and era and arithmetic and fail:
+        casing = not compiled.calls_stored_casing or await self._calls("casing")
+        if nulls_equal and era and arithmetic and fail and casing:
             return sql
 
         def again(fail_stored: bool) -> tuple[QuerySpecification[T], CompiledCypher | None]:
@@ -188,6 +196,7 @@ class OracleConnection(Connection):
                 temporal_arithmetic_stored=arithmetic,
                 fail_stored=fail_stored,
                 vector_indexes=vectors,
+                casing_stored=casing,
             )
 
         recompiled, recompiler = again(fail)
@@ -269,6 +278,15 @@ class OracleConnection(Connection):
         `<graph>_temporal_key`, as remembered, or as calling them finds: see `OracleStoredFunctions.era_check`.
         """
         return await self._calls("era")
+
+    async def calls_casing(self) -> bool:
+        """
+        Whether this session may call the graph's functions of casing, `<graph>_lower`, `<graph>_lower_short`,
+        `<graph>_upper` and `<graph>_upper_short`, as remembered, or as calling them finds: the object manager asks it
+        before it writes the query DSL's fragments that call them, which it writes with the casing written out where
+        the session may not, and the schema plan before it samples a refill's keys (drivine-cypher-spec#919).
+        """
+        return await self._calls("casing")
 
     async def _calls(self, function: StoredFunction) -> bool:
         """Whether this session may call the graph's `function` (see StoredFunction), as remembered or as found."""

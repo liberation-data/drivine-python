@@ -21,6 +21,9 @@ class CompiledCypher:
     `<graph>_temporal_arith`, and `<graph>_list_text`, which `toString()` of a list of open kind calls.
     `calls_stored_fail` says whether it, or a statement run before it, calls `<graph>_fail`, which a refusal as a row
     reaches it calls on Postgres and Oracle where the compiler is asked to (drivine-cypher-spec#400).
+    `calls_stored_casing` says whether it calls an Oracle graph's functions of casing, `<graph>_lower`,
+    `<graph>_lower_short`, `<graph>_upper` and `<graph>_upper_short`, which `toLower()` and `toUpper()` call where the
+    compiler's `casingStored` flag is on (drivine-cypher-spec#919).
 
     `non_finite` says whether the statement was given NaN or an infinity, so its rows may hold the numbers that stand
     for them, as drivine4j's compiler writes them on Postgres: see postgres_non_finite. The shared compiler says it of
@@ -34,4 +37,5 @@ class CompiledCypher:
     calls_stored_era: bool = False
     calls_stored_temporal_arithmetic: bool = False
     calls_stored_fail: bool = False
+    calls_stored_casing: bool = False
     non_finite: bool = False

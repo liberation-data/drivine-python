@@ -31,7 +31,15 @@ class SaveStatement(GraphStatement):
         root_object: Any,
         expected_stamp: str | None,
         stamped_models: list[FragmentModel],
+        casing_inline: str | None = None,
     ) -> SaveStatement:
         return SaveStatement(
-            text, dict(bindings), root, root_object, expected_stamp, stamped_models, bindings["root"]["id"]
+            text,
+            dict(bindings),
+            root,
+            root_object,
+            expected_stamp,
+            stamped_models,
+            bindings["root"]["id"],
+            casing_inline=casing_inline,
         )

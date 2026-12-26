@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import time
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from typing import Any
 
 from drivine.drivine_error import DrivineError
@@ -43,7 +43,7 @@ class LowerCopyCatalog:
 
     def __init__(
         self,
-        run: Callable[[str, Mapping[str, Any] | None], Awaitable[list[Any]]],
+        run: Callable[..., Awaitable[list[Any]]],
         statements: LowerCopyStatements,
         resolve_store: Callable[[], Awaitable[Any]],
         max_age: float = MAX_AGE,
@@ -51,7 +51,9 @@ class LowerCopyCatalog:
         batch: int = LOWER_COPY_BATCH,
     ) -> None:
         """
-        `run` runs a statement on a schema connection of its own, outside any transaction; `resolve_store` makes the
+        `run` runs a statement on a schema connection of its own, outside any transaction, given its bindings, and
+        where it calls the graph's functions of casing, its form that writes them out (`casing_inline`, see
+        SchemaExecutor.run); `resolve_store` makes the
         store's `DrivineStore` node where it isn't there, for the graph engines' record.
         """
         self._run = run
@@ -93,7 +95,7 @@ class LowerCopyCatalog:
         for property in [it for it in properties if again or self._healed(it) or (label, it) not in stored]:
             filled = 0
             while True:
-                rows = await self._run(self._statements.fill(label, property, self._batch), None)
+                rows = await self._filled(label, property)
                 written = int(column_of(rows[0])) if rows else 0
                 filled += written
                 if written < self._batch:
@@ -112,6 +114,17 @@ class LowerCopyCatalog:
                 property,
                 filled,
             )
+
+    async def _filled(self, label: str, property: str) -> list[Any]:
+        """
+        One fill of the copy of `property` on the nodes of `label`, with its form for a session that may not call the
+        graph's functions of casing where the store writes one: the connection runs the one its session may.
+        """
+        fill = self._statements.fill(label, property, self._batch)
+        inline = self._statements.fill_casing_inline
+        if inline is None:
+            return await self._run(fill, None)
+        return await self._run(fill, None, casing_inline=inline(label, property, self._batch))
 
     async def stored(self) -> list[list[str | None]]:
         """

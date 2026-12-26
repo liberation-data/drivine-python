@@ -72,11 +72,20 @@ def fail_name(graph: str) -> str:
     return f"{graph}_fail"
 
 
-StoredFunction = Literal["nulls_equal", "era", "temporal_arithmetic", "fail"]
+def casing_names(graph: str) -> list[str]:
+    """
+    The functions the store keeps beside the graph `graph`'s tables that upper and lower a text as compiled `toUpper()`
+    and `toLower()` do, Java's casing (drivine-cypher-spec#919): over a CLOB and over a VARCHAR2 each, the shared
+    module's, made with the graph. `<graph>_lower` is the one a save and a fill lower a copy by (see lower_copies).
+    """
+    return [f"{graph}_lower", f"{graph}_lower_short", f"{graph}_upper", f"{graph}_upper_short"]
+
+
+StoredFunction = Literal["nulls_equal", "era", "temporal_arithmetic", "fail", "casing"]
 """
 Which of a graph's stored functions a session is asked of: `<graph>_nulls_equal`, the era functions together,
-`<graph>_temporal_arith`, or `<graph>_fail`. Each is asked of apart, as a store made by an earlier version may have one
-and not another.
+`<graph>_temporal_arith`, `<graph>_fail`, or the functions of casing together. Each is asked of apart, as a store made
+by an earlier version may have one and not another.
 """
 
 
@@ -106,7 +115,9 @@ class OracleStoredFunctions:
     Asked only by a statement that would call one (see `OracleConnection`), which calls the function to find out:
     `<graph>_nulls_equal` and `<graph>_text_float` together by `check`, `<graph>_era`, `<graph>_era_date` and
     `<graph>_temporal_key` together by `era_check`, `<graph>_temporal_arith` and `<graph>_list_text` together by
-    `temporal_arithmetic_check`, and `<graph>_fail` by `checked(graph, "fail")`. A session that may call it is remembered
+    `temporal_arithmetic_check`, `<graph>_fail` by `checked(graph, "fail")`, and the functions of casing,
+    `<graph>_lower`, `<graph>_lower_short`, `<graph>_upper` and `<graph>_upper_short`, together by
+    `checked(graph, "casing")`. A session that may call it is remembered
     for the function, the database, its user and the graph, for as long as the process runs: a function dropped after
     that is not noticed, and a statement that calls it fails until the process restarts. One that may not is remembered
     for ABSENT_FOR seconds, or until the graph is ensured in this process (see `ensured`), so a store without the
@@ -169,6 +180,8 @@ class OracleStoredFunctions:
             return cls.temporal_arithmetic_check(graph)
         if function == "fail":
             return _probe(graph, "failStored")
+        if function == "casing":
+            return _probe(graph, "casingStored")
         return cls.check(graph)
 
     @classmethod
@@ -241,6 +254,10 @@ def named(graph: str, function: StoredFunction) -> str:
         return f"{temporal_arithmetic_name(graph)} or {list_text_name(graph)}"
     if function == "fail":
         return fail_name(graph)
+    if function == "casing":
+        # The probe calls all four, as the compiler calls them on one flag: any may be the one missing.
+        names = casing_names(graph)
+        return f"{', '.join(names[:-1])} or {names[-1]}"
     # The probe calls both, as the compiler calls both or neither: either may be the one missing (#635).
     return f"{nulls_equal_name(graph)} or {text_float_name(graph)}"
 
@@ -277,10 +294,22 @@ _FAIL_LOST = (
 )
 """What a statement loses where the session may not call `<graph>_fail` (drivine-cypher-spec#400): the message."""
 
+_CASING_LOST = (
+    "Until the graph is ensured by such a user, toLower() and toUpper() write the casing out where they are read, the "
+    "same text, which Oracle may take past PGA_AGGREGATE_LIMIT to parse (ORA-04036) where a statement groups and orders "
+    "by one, and the lowercased copies are lowered by that SQL written out."
+)
+"""
+What a statement loses where the session may not call the functions of casing (drivine-cypher-spec#919): drivine4j's
+words. A Cypher statement and a fragment of the query DSL are compiled with the casing written out, and a save and a
+fill of the lowercased copies lower each copy so, which gives the same copy.
+"""
+
 _LOST: dict[StoredFunction, str] = {
     "nulls_equal": _NULLS_EQUAL_LOST,
     "era": _ERA_LOST,
     "temporal_arithmetic": _TEMPORAL_ARITHMETIC_LOST,
     "fail": _FAIL_LOST,
+    "casing": _CASING_LOST,
 }
 """What a statement loses where the session may not call each function."""

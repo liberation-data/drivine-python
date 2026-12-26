@@ -27,6 +27,7 @@ def cypher_compiled(
     fail_stored: bool = False,
     list_text_stored: bool = False,
     vector_indexes: Sequence[VectorIndexEntry] = (),
+    casing_stored: bool = True,
 ) -> tuple[QuerySpecification[T], CompiledCypher | None]:
     """
     The specification, with a Cypher statement compiled to the store's SQL over the graph's tables by the shared
@@ -34,7 +35,8 @@ def cypher_compiled(
     anything else as it is. Then the compiled statement, where it was compiled, whose `setup` readies it, each run first
     with no parameters (see CompiledCypher). On Oracle `nulls_equal_stored`, `era_stored` and
     `temporal_arithmetic_stored` say whether it may call the functions the graph is made with, its stored
-    `nulls_equal` and `text_float`, `era`, and `temporal_arith` and `list_text`: the compiler says which it calls; and
+    `nulls_equal` and `text_float`, `era`, and `temporal_arith` and `list_text`, and `casing_stored` its functions of
+    casing, `lower`, `lower_short`, `upper` and `upper_short`: the compiler says which it calls; and
     `indexed_properties` are the labelled indexes a key equality may be read through. On Postgres and Oracle
     `fail_stored` says whether a refusal as a row reaches it calls the graph's `<graph>_fail`, and on Postgres
     `list_text_stored` whether `toString()` of a list calls its `<graph>_list_text` (see compile_cypher). On every SQL
@@ -60,6 +62,7 @@ def cypher_compiled(
             fail_stored=fail_stored,
             list_text_stored=list_text_stored,
             vector_indexes=vector_indexes,
+            casing_stored=casing_stored,
         )
     except DrivineError as error:
         if error.spec is None:

@@ -25,6 +25,7 @@ from drivine.backend.sql.sql_catalog import (
     catalog_record,
 )
 from drivine.backend.sql.value_layout import held_key
+from drivine.backend.store_statements import lowering
 from drivine.model import lower_copies
 from drivine.schema.full_text_index_spec import FullTextIndexSpec
 from drivine.schema.lower_copy_statements import (
@@ -165,8 +166,10 @@ def oracle_schema_grammar(graph: OracleGraph) -> SchemaGrammar:
 def _lower_copies(graph: OracleGraph) -> LowerCopyStatements:
     """
     The lowercased copies on Oracle, as drivine4j's `OracleLowerCopies` writes them: a property of the node's JSON,
-    filled in by an update of the label's nodes that lowercases it with the graph's `<graph>_lower`, the module's
-    function that lowers as compiled `toLower()` does, and removed where the property has no value, which an empty text
+    filled in by an update of the label's nodes that lowercases it as compiled `toLower()` does, by the module's
+    lowering (store_statements.lowering): the graph's `<graph>_lower`, or, written again for a session that may not
+    call the graph's functions of casing, the lowering written out (`fill_casing_inline`, drivine-cypher-spec#919); and
+    removed where the property has no value, which an empty text
     is on Oracle; recorded as a row of the graph's catalog, of kind `LOWER_COPY`, which holds the lowering, so copies
     filled in by another, Oracle's own `LOWER` among them, are filled in again once (drivine-cypher-spec#960). The
     number of nodes written is handed back as a row, from a block of its own. The property and its copy are read as
@@ -174,25 +177,32 @@ def _lower_copies(graph: OracleGraph) -> LowerCopyStatements:
     after it, which makes a missing copy, a null and an empty text alike.
     """
 
-    def fill(label: str, property: str, batch: int) -> str:
+    def filled(label: str, property: str, batch: int, casing_stored: bool) -> str:
         # The copy is named for the user's name, and the value read where the node holds it, $$mail for $mail
         # (drivine-cypher-spec#355).
         path = f"'$.{drivine4j_step(lower_copies.of(property))}'"
         value = f"JSON_VALUE(n.props, '$.{drivine4j_step(held_key(property))}' RETURNING CLOB)"
         copy = f"JSON_VALUE(n.props, {path} RETURNING CLOB)"
+        lowered = lowering(graph.name, value, casing_stored)
         return f"""DECLARE
     v_written NUMBER;
     v_result  SYS_REFCURSOR;
 BEGIN
     UPDATE {graph.nodes} n
-    SET n.props = JSON_TRANSFORM(n.props, SET {path} = {graph.name}_lower({value}) REMOVE ON NULL)
+    SET n.props = JSON_TRANSFORM(n.props, SET {path} = {lowered} REMOVE ON NULL)
     WHERE {has_labels("n", [label])}
-      AND DBMS_LOB.COMPARE({copy} || ' ', {graph.name}_lower({value}) || ' ') <> 0
+      AND DBMS_LOB.COMPARE({copy} || ' ', {lowered} || ' ') <> 0
       AND ROWNUM <= {batch};
     v_written := SQL%ROWCOUNT;
     OPEN v_result FOR SELECT v_written AS "written" FROM dual;
     DBMS_SQL.RETURN_RESULT(v_result);
 END;"""
+
+    def fill(label: str, property: str, batch: int) -> str:
+        return filled(label, property, batch, True)
+
+    def fill_casing_inline(label: str, property: str, batch: int) -> str:
+        return filled(label, property, batch, False)
 
     def record(label: str, property: str) -> Recording:
         """
@@ -223,6 +233,7 @@ END;"""
         record=record,
         entries=catalog_entries,
         stamped=True,
+        fill_casing_inline=fill_casing_inline,
     )
 
 

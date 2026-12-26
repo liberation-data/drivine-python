@@ -157,6 +157,7 @@ class TestWrites:
         assert self.copies in statement.text
         assert "SET t1.`__drivine.lower.display_name` = toLower(t1.display_name)" in statement.text
 
+    @pytest.mark.usefixtures("module_casing")
     def test_a_subclass_s_own_fields_on_a_related_node_on_every_store(self):
         # Classes of the test's own: a subclass of a shared model would be read as one of its models elsewhere.
         class Person(NodeFragment, labels=["CiPerson"]):
@@ -200,18 +201,24 @@ class TestWrites:
         text = CypherBackend(NEO4J_GRAMMAR).patch_one(self.registry.fragment(Person)).text
         assert "__drivine.lower" not in text
 
-    def test_on_oracle_a_block_lowers_the_written_node(self):
+    def test_on_oracle_a_block_lowers_the_written_node(self, module_casing: list[dict[str, Any]]):
         statement = OracleBackend(OracleGraph()).save(
             self.registry.fragment(Account), Account(uuid="a1", email="A@X.com"), None, False, self.registry
         )
         assert "lower_node(v_root, $x_" in statement.text
         assert "PROCEDURE lower_node(p NUMBER, p_keys VARCHAR2) IS" in statement.text
         # Read and written as a CLOB, so a text past what a VARCHAR2 holds has its copy too (drivine4j#532).
-        assert "        v CLOB;\n" in statement.text
-        assert "v := drivine_lower(o.get_clob(k));" in statement.text
+        assert "        v_text CLOB;\n        v CLOB;\n" in statement.text
+        # The property is read into a variable, then lowered by the module's statement (drivine-cypher-spec#919).
+        assert "v_text := o.get_clob(k);\n                v := drivine_lower(v_text);\n" in statement.text
         assert "IF v IS NULL OR LENGTH(v) = 0 THEN o.remove(" in statement.text
         assert '["display_name","email"]' in statement.bindings.values()
+        assert module_casing == [
+            {"store": "oracle", "graph": "drivine", "lowering": {"value": "v_text", "casingStored": c, "into": "v"}}
+            for c in (True, False)
+        ]
 
+    @pytest.mark.usefixtures("module_casing")
     def test_on_oracle_a_save_and_a_patch_lower_a_property_by_its_name_as_the_layout_holds_it(self):
         class Dollared(NodeFragment, labels=["Dollared"]):
             uuid: Annotated[str, NodeId()]
@@ -358,6 +365,7 @@ class TestTheRecord:
         ]
         assert catalog_entries(rows) == [("Account", "email", LOWERING), ("Account", "name", None)]
 
+    @pytest.mark.usefixtures("module_casing")
     def test_on_oracle_a_fill_reads_the_property_and_its_copy_as_clobs(self):
         # Read as CLOBs, a text past 4,000 bytes has its copy too (drivine4j#532).
         fill = schema_grammar_for(DatabaseType.ORACLE).lower_copies.fill("CiAccount", "email", 10000)
@@ -371,6 +379,7 @@ class TestTheRecord:
         ) in fill
         assert "AND ROWNUM <= 10000" in fill
 
+    @pytest.mark.usefixtures("module_casing")
     def test_on_each_sql_store_a_fill_reads_a_dollar_named_property_as_held_and_names_its_copy_for_the_users_name(self):
         # Held as $$mail, its copy is __drivine.lower.$mail, as each lookup reads it (drivine-cypher-spec#355).
         def fill(type_: DatabaseType) -> str:

@@ -12,13 +12,16 @@ class StoredFunctionCalls:
     """
     The stored functions of the Oracle graph `graph` a statement calls, as the shared module's fragments in it say
     (`Fragments.calls_stored_nulls_equal`, `calls_stored_era`, `calls_stored_temporal_arithmetic`): the connection makes
-    sure the session may call them before it runs the statement (see OracleConnection).
+    sure the session may call them before it runs the statement (see OracleConnection). `casing`, the functions of
+    casing (`Fragments.calls_stored_casing`), is never refused: the object manager compiles the fragments again with
+    the casing written out where the session may not call them (drivine-cypher-spec#919).
     """
 
     graph: str
     nulls_equal: bool = False
     era: bool = False
     temporal_arithmetic: bool = False
+    casing: bool = False
 
 
 @dataclass(frozen=True)
@@ -49,6 +52,13 @@ class GraphStatement:
     """The stored functions it calls, on Oracle, where it calls any."""
     catch_up: FullTextCatchUp | None = field(default=None, kw_only=True)
     """What a SQLite full-text search runs first to catch its FTS5 table up, where it reads one."""
+    casing_inline: str | None = field(default=None, kw_only=True)
+    """
+    The statement as written for a session that may not call the Oracle graph's functions of casing, which `text`
+    calls: a write block that lowers a copy by `<graph>_lower`, written again with the lowering written out
+    (drivine-cypher-spec#919). The connection runs the one its session may (see OracleConnection). None where `text`
+    calls none.
+    """
 
     def spec(self, more: Mapping[str, Any] | None = None) -> QuerySpecification[Any]:
         spec = QuerySpecification[Any](self.text).bind({**self.bindings, **(more or {})})
@@ -56,4 +66,5 @@ class GraphStatement:
         spec.store_layout = True
         spec.stored_functions = self.calls
         spec.full_text_catch_up = self.catch_up
+        spec.casing_inline = self.casing_inline
         return spec

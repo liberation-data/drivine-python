@@ -42,9 +42,11 @@ class FragmentGroups(SqlGroups):
     back only where the groups are ordered or filtered by it; or read on its node, as drivine4j's SQLite reads it.
     """
 
-    def __init__(self, graph: SqlGraph) -> None:
+    def __init__(self, graph: SqlGraph, casing_stored: bool = True) -> None:
+        """`casing_stored` false writes the casing out, for an Oracle session that may not call the functions of it."""
         super().__init__(graph)
-        self._fragments = Fragments(self.store, graph.name, self.row)
+        self._casing_stored = casing_stored
+        self._fragments = Fragments(self.store, graph.name, self.row, casing_stored=casing_stored)
 
     def build(
         self,
@@ -57,7 +59,9 @@ class FragmentGroups(SqlGroups):
         The statement, its fragments new for it, over the source's row and labels, so their names start from the first,
         and what they bind bound beside the read's own.
         """
-        self._fragments = Fragments(self.store, self.graph.name, self.row, source.labels)
+        self._fragments = Fragments(
+            self.store, self.graph.name, self.row, source.labels, casing_stored=self._casing_stored
+        )
         statement = super().build(source, given, path_targets, labels_of_class)
         return self._made(statement.text, {**statement.bindings, **self._fragments.parameters})
 

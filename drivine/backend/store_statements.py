@@ -199,6 +199,35 @@ def marker_parameters(
     return _parameters(store, graph, {"markerParameters": asked})
 
 
+_lowerings: dict[tuple[str, str, bool, str | None], str] = {}
+"""The module's lowering of each value asked, by its graph, value, casing flag and variable: see `lowering`."""
+
+
+def lowering(graph: str, value: str, casing_stored: bool, into: str | None = None) -> str:
+    """
+    On Oracle, the SQL `value`, a CLOB, lowered as compiled `toLower()` lowers it, as the module writes it (its
+    `storeStatements` request's `lowering`, drivine-cypher-spec#919): a call of the graph's `<graph>_lower` where
+    `casing_stored`, else the lowering written out, for a session that may not call it. With `into`, a CLOB variable's
+    name, the PL/SQL statement that sets that variable to it, `value` then a CLOB variable too. A fill of the
+    lowercased copies and a write block lower each copy so, and never write the lowering themselves. Kept for the
+    same request, as the module writes it alike each time.
+    """
+    key = (graph, value, casing_stored, into)
+    found = _lowerings.get(key)
+    if found is None:
+        asked: dict[str, Any] = {"value": value, "casingStored": casing_stored, **({"into": into} if into else {})}
+        lowered: Any = _answer("oracle", graph, {"lowering": asked}).get("lowering")
+        if not isinstance(lowered, str):
+            raise DrivineError(
+                "The shared module wrote no lowering of a lowercased copy: drivine-cypher-compiler is older than the "
+                "one this Drivine is built on (drivine-cypher-spec#919)."
+            )
+        found = lowered
+        with _asking:
+            _lowerings[key] = found
+    return found
+
+
 def marker_items(statements: StoreStatements, stored: str | None) -> list[str] | None:
     """The inventory keys a marker's stored `items` holds, read past its mark; None where none was recorded."""
     if stored is None:

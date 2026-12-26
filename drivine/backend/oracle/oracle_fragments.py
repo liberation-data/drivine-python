@@ -36,6 +36,7 @@ def noted(sql: str | None, fragments: Fragments) -> str | None:
         *(["/*drivine:calls nullsEqual*/"] if fragments.calls_stored_nulls_equal else []),
         *(["/*drivine:calls era*/"] if fragments.calls_stored_era else []),
         *(["/*drivine:calls temporalArithmetic*/"] if fragments.calls_stored_temporal_arithmetic else []),
+        *(["/*drivine:calls casing*/"] if fragments.calls_stored_casing else []),
     ]
     return "".join(notes) + sql
 
@@ -84,5 +85,15 @@ def called(text: str, graph: str, more: Fragments | None = None) -> tuple[str, S
         era="era" in names or (more is not None and more.calls_stored_era),
         temporal_arithmetic="temporalArithmetic" in names
         or (more is not None and more.calls_stored_temporal_arithmetic),
+        casing="casing" in names or (more is not None and more.calls_stored_casing),
     )
-    return taken_text, calls if calls.nulls_equal or calls.era or calls.temporal_arithmetic else None
+    return taken_text, calls if calls.nulls_equal or calls.era or calls.temporal_arithmetic or calls.casing else None
+
+
+def calls_casing(*texts: str | None) -> bool:
+    """
+    Whether any of `texts`, a filter or an order the fragments wrote, calls the graph's functions of casing, as `noted`
+    says (drivine-cypher-spec#919): the object manager writes them again with the casing written out where its session
+    may not call them.
+    """
+    return any(it is not None and "/*drivine:calls casing*/" in it for it in texts)

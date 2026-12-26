@@ -10,6 +10,7 @@ from drivine.backend.postgres.postgres_statement import value_of
 from drivine.backend.sqlite.sqlite_contention import locked
 from drivine.connection.connection_provider import ConnectionProvider
 from drivine.connection.database_type import DatabaseType
+from drivine.connection.oracle.oracle_connection import OracleConnection
 from drivine.connection.postgres.postgres_connection import PostgresConnection
 from drivine.drivine_error import DrivineError
 from drivine.manager.contention import any_cause, ddl_contended, ddl_deadlocked, when_not_contended
@@ -54,7 +55,11 @@ class SchemaExecutor:
         self.provider = provider
 
     async def run(
-        self, statement: str | NativeOperation, bindings: Mapping[str, Any] | None = None, once: bool = False
+        self,
+        statement: str | NativeOperation,
+        bindings: Mapping[str, Any] | None = None,
+        once: bool = False,
+        casing_inline: str | None = None,
     ) -> list[Any]:
         """
         Runs a statement, again after a pause when the engine turned it away because another write was in progress.
@@ -63,20 +68,25 @@ class SchemaExecutor:
         deadlock it builds again after (liberation-data/drivine-cypher-spec#382, drivine-python#572), and an Oracle
         deadlock or lock, or a SQLite file locked longer than the connection waits, it decides on, rather than see
         only what this run left after its own attempts (drivine-python#573, liberation-data/drivine#830).
+        `casing_inline` is the statement as written for a session that may not call the Oracle graph's functions of
+        casing, which `statement` calls: the connection runs the one its session may (see GraphStatement.casing_inline).
         """
         if once:
-            return await self._run_once(statement, bindings or {})
+            return await self._run_once(statement, bindings or {}, casing_inline)
         waited_out_busy = isinstance(statement, str) and waits_out_busy_lock(statement)
         return await when_not_contended(
-            lambda: self._run_once(statement, bindings or {}), lambda it: _contended(it, waited_out_busy)
+            lambda: self._run_once(statement, bindings or {}, casing_inline), lambda it: _contended(it, waited_out_busy)
         )
 
-    async def _run_once(self, statement: str | NativeOperation, bindings: Mapping[str, Any]) -> list[Any]:
+    async def _run_once(
+        self, statement: str | NativeOperation, bindings: Mapping[str, Any], casing_inline: str | None = None
+    ) -> list[Any]:
         if isinstance(statement, NativeOperation):
             return await self._native(statement)
         connection = await self.provider.connect()
         try:
             spec = QuerySpecification[Any](statement).bind(bindings)
+            spec.casing_inline = casing_inline
             if isinstance(connection, PostgresConnection) and _INDEX_BUILD.match(statement):
                 # A build in parallel leaves its session holding shared memory: see PostgresConnection.building_index.
                 rows = await connection.building_index(lambda: connection.query(spec))
@@ -89,6 +99,21 @@ class SchemaExecutor:
         # Postgres and SQLite give a row as a record of its columns, where the graph engines give one column as its
         # value.
         return [value_of(it) for it in rows] if self.provider.type in _RECORD_ROWS else rows
+
+    async def casing_stored(self) -> bool:
+        """
+        Whether a session of the store may call the Oracle graph's functions of casing (see
+        OracleConnection.calls_casing), asked on a connection of its own, as remembered or as calling them finds: True
+        on every other store, whose statements call none (drivine-cypher-spec#919).
+        """
+        connection = await self.provider.connect()
+        try:
+            found = await connection.calls_casing() if isinstance(connection, OracleConnection) else True
+        except Exception as error:
+            await connection.release(error)
+            raise DrivineError.with_root_cause(error) from error
+        await connection.release()
+        return found
 
     async def _native(self, operation: NativeOperation) -> list[Any]:
         constraint = getattr(self.provider, "constraint", None)

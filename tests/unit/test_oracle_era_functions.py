@@ -34,6 +34,7 @@ CHECKS = (
     ("nulls_equal", "_nulls_equal(JSON('[1]'), JSON('[1]'))"),
     ("era", "_era('0000-01-01')"),
     ("temporal_arithmetic", "_temporal_arith('+', JSON("),
+    ("casing", "_lower(TO_CLOB('A'))"),
 )
 """What each check calls, by the function it asks of."""
 
@@ -67,8 +68,8 @@ class Cursor:
 
 class Session:
     """
-    A session whose checks of each function, `nulls_equal`, `era` and `temporal_arithmetic`, give their outcomes in
-    turn, and whose every other statement gives no rows.
+    A session whose checks of each function, `nulls_equal`, `era`, `temporal_arithmetic` and `casing`, give their
+    outcomes in turn, and whose every other statement gives no rows.
     """
 
     def __init__(
@@ -76,11 +77,13 @@ class Session:
         nulls_equal: tuple[int | str, ...] = (),
         era: tuple[int | str, ...] = (),
         temporal_arithmetic: tuple[int | str, ...] = (),
+        casing: tuple[int | str, ...] = (),
     ) -> None:
         self.outcomes = {
             "nulls_equal": list(nulls_equal),
             "era": list(era),
             "temporal_arithmetic": list(temporal_arithmetic),
+            "casing": list(casing),
         }
         self.run: list[str] = []
         self.autocommit = True

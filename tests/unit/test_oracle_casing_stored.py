@@ -314,16 +314,16 @@ def test_a_block_that_lowers_a_copy_is_written_twice_by_the_modules_lowering(mod
     backend = OracleBackend(OracleGraph("g"))
     model = registry.fragment(Ci)
     saved = backend.save(model, Ci(id="c1", email="A@X.com"), None, False, registry)
-    assert "v := g_lower(v_text);" in saved.text
+    assert "v := g_lower(t);" in saved.text
     assert saved.casing_inline is not None
-    assert f"SELECT {inline_lowering('v_text')} INTO v FROM DUAL;" in saved.casing_inline
+    assert f"SELECT {inline_lowering('t')} INTO v FROM DUAL;" in saved.casing_inline
     assert "g_lower(" not in saved.casing_inline
     # Only the lowering differs: the module writes it, the library never rewrites its text.
-    assert saved.casing_inline.replace(
-        f"SELECT {inline_lowering('v_text')} INTO v FROM DUAL;", ""
-    ) == saved.text.replace("v := g_lower(v_text);", "")
+    assert saved.casing_inline.replace(f"SELECT {inline_lowering('t')} INTO v FROM DUAL;", "") == saved.text.replace(
+        "v := g_lower(t);", ""
+    )
     for statement in (backend.patch_one(model), backend.patch_many(model)):
-        assert "v := g_lower(v_text);" in statement.text
+        assert "v := g_lower(t);" in statement.text
         assert statement.casing_inline is not None and "INTO v FROM DUAL;" in statement.casing_inline
         assert statement.spec({"id": "c1", "set": {}, "rows": []}).casing_inline == statement.casing_inline
     assert {it["lowering"]["casingStored"] for it in module_casing} == {True, False}
@@ -505,8 +505,8 @@ def test_the_real_module_writes_the_probe_and_both_lowerings(monkeypatch: pytest
     monkeypatch.setattr(statements, "_lowerings", {})
     probes: dict[str, str] = (store_statements("oracle", "g").stored_functions or {}).get("probes", {})
     assert probes["casingStored"] == casing_probe("g")
-    assert lowering("g", "v_text", True, into="v") == "v := g_lower(v_text);"
-    inline = lowering("g", "v_text", False, into="v")
+    assert lowering("g", "t", True, into="v") == "v := g_lower(t);"
+    inline = lowering("g", "t", False, into="v")
     assert inline.startswith("SELECT ") and inline.endswith(" INTO v FROM DUAL;") and "g_lower(" not in inline
     assert lowering("g", "x", True) == "g_lower(x)"
 

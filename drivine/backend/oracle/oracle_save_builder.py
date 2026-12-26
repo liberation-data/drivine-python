@@ -619,12 +619,12 @@ def prelude(graph: OracleGraph, declarations: Sequence[str], lowers: bool = Fals
 
 def lowering_into(graph: OracleGraph, casing_stored: bool) -> str:
     """
-    The PL/SQL statement `lower_node` sets its copy `v` to the property's text `v_text` lowered by, as the module writes
-    it (store_statements.lowering, drivine-cypher-spec#919): `v := <graph>_lower(v_text);` where `casing_stored`, else
+    The PL/SQL statement `lower_node` sets its copy `v` to the property's text `t` lowered by, as the module writes
+    it (store_statements.lowering, drivine-cypher-spec#919): `v := <graph>_lower(t);` where `casing_stored`, else
     a query of the lowering written out, as compiled `toLower()` writes it for a session that may not call the graph's
     functions of casing.
     """
-    return lowering(graph.name, "v_text", casing_stored, into="v")
+    return lowering(graph.name, "t", casing_stored, into="v")
 
 
 def _lower_node(nodes: str, lowered: str) -> str:
@@ -632,7 +632,7 @@ def _lower_node(nodes: str, lowered: str) -> str:
     `lower_node`: writes on the node the lowercased copy of each property `p_keys`, a JSON array, names as the node
     holds it (see held_key), from what it holds, under the user's name (`__drivine.lower.$mail` for `$$mail`), and
     removes the copy of one that holds nothing, which an empty text is on Oracle. `lowered`, the module's statement that
-    sets `v` to `v_text` lowered (see lowering_into), lowercases it as compiled `toLower()` lowercases what a lookup
+    sets `v` to `t` lowered (see lowering_into), lowercases it as compiled `toLower()` lowercases what a lookup
     compares the copy with, and as a fill does (drivine-cypher-spec#960): see lower_copies. It is called once a write's
     change is told, so the copies are no part of it. The copy is read and written as a CLOB, so a text past what a
     VARCHAR2 holds has its copy too.
@@ -645,7 +645,7 @@ def _lower_node(nodes: str, lowered: str) -> str:
         lowered JSON_ARRAY_T := JSON_ARRAY_T.parse(p_keys);
         k VARCHAR2(4000);
         c VARCHAR2(4000);
-        v_text CLOB;
+        t CLOB;
         v CLOB;
     BEGIN
         SELECT props INTO held FROM {nodes} WHERE nid = p;
@@ -656,7 +656,7 @@ def _lower_node(nodes: str, lowered: str) -> str:
             c := '{lower_copies.PREFIX}' || CASE WHEN SUBSTR(k, 1, 2) = '$$' THEN SUBSTR(k, 2) ELSE k END;
             v := NULL;
             IF o.has(k) AND NOT o.get(k).is_null THEN
-                v_text := o.get_clob(k);
+                t := o.get_clob(k);
                 {lowered}
             END IF;
             -- Oracle keeps an empty text as null, so an empty property has no copy.

@@ -208,13 +208,13 @@ class TestWrites:
         assert "lower_node(v_root, $x_" in statement.text
         assert "PROCEDURE lower_node(p NUMBER, p_keys VARCHAR2) IS" in statement.text
         # Read and written as a CLOB, so a text past what a VARCHAR2 holds has its copy too (drivine4j#532).
-        assert "        v_text CLOB;\n        v CLOB;\n" in statement.text
+        assert "        t CLOB;\n        v CLOB;\n" in statement.text
         # The property is read into a variable, then lowered by the module's statement (drivine-cypher-spec#919).
-        assert "v_text := o.get_clob(k);\n                v := drivine_lower(v_text);\n" in statement.text
+        assert "t := o.get_clob(k);\n                v := drivine_lower(t);\n" in statement.text
         assert "IF v IS NULL OR LENGTH(v) = 0 THEN o.remove(" in statement.text
         assert '["display_name","email"]' in statement.bindings.values()
         assert module_casing == [
-            {"store": "oracle", "graph": "drivine", "lowering": {"value": "v_text", "casingStored": c, "into": "v"}}
+            {"store": "oracle", "graph": "drivine", "lowering": {"value": "t", "casingStored": c, "into": "v"}}
             for c in (True, False)
         ]
 
@@ -339,7 +339,7 @@ class TestTheRecord:
             assert "lowering" in statements.read
         postgres = schema_grammar_for(DatabaseType.POSTGRES).lower_copies.record("Account", "email").statement
         assert (
-            "NULL, NULL, jsonb_build_object('lowering', '09c087a042be55a5')) "
+            "NULL, NULL, '{\"lowering\":\"09c087a042be55a5\"}') "
             "ON CONFLICT (kind, label, properties) DO UPDATE SET details = excluded.details"
         ) in postgres
         oracle = schema_grammar_for(DatabaseType.ORACLE).lower_copies.record("Account", "email").statement

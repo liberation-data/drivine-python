@@ -2,6 +2,7 @@
 # pyright: reportUnknownMemberType=false, reportUnknownVariableType=false, reportUnknownArgumentType=false
 from __future__ import annotations
 
+import json
 from collections.abc import Sequence
 from typing import Any
 
@@ -115,7 +116,7 @@ def _lower_copies(graph: PostgresGraph) -> LowerCopyStatements:
         return Recording(
             f"INSERT INTO {graph.catalog} (kind, label, properties, name, object_name, details) "
             f"VALUES ({sql_text(LOWER_COPY_KIND)}, {sql_text(label)}, {sql_text(catalog_properties([property]))}, "
-            f"NULL, NULL, jsonb_build_object('lowering', {sql_text(LOWERING)})) "
+            f"NULL, NULL, {sql_text(json.dumps({'lowering': LOWERING}, separators=(',', ':')))}) "
             "ON CONFLICT (kind, label, properties) DO UPDATE SET details = excluded.details"
         )
 

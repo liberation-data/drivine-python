@@ -339,7 +339,7 @@ class TestTheRecord:
             assert "lowering" in statements.read
         postgres = schema_grammar_for(DatabaseType.POSTGRES).lower_copies.record("Account", "email").statement
         assert (
-            "NULL, NULL, '{\"lowering\":\"09c087a042be55a5\"}') "
+            'NULL, NULL, \'{"lowering":"09c087a042be55a5"}\') '
             "ON CONFLICT (kind, label, properties) DO UPDATE SET details = excluded.details"
         ) in postgres
         oracle = schema_grammar_for(DatabaseType.ORACLE).lower_copies.record("Account", "email").statement

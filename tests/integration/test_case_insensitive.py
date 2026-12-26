@@ -343,16 +343,17 @@ class TestLookups:
 class TestTheHeal:
     """Copies a store holds that another lowering filled in, healed once, at ensure (drivine-cypher-spec#960)."""
 
-    async def test_on_sqlite_copies_recorded_by_another_lowering_are_found_and_filled_in_again_once(
+    async def test_on_a_sql_store_copies_recorded_by_another_lowering_are_found_and_filled_in_again_once(
         self, pm, label, caplog: pytest.LogCaptureFixture
     ):
-        if not is_sqlite(pm):
-            pytest.skip("Only SQLite's copies are lowered by the module's drivine_lower.")
+        if not (is_sqlite(pm) or is_postgres(pm) or is_oracle(pm)):
+            pytest.skip("The graph engines lower by toLower(), and their record holds no lowering.")
         account = fragment(label)
         index = range_index(label, "email", ignore_case=True)
         await StatelessGraphObjectManager(pm).save(account(uuid="a1", email="\ua7cbx@X.com"))
         await StatelessGraphObjectManager(pm).indexes.ensure(index)
-        # As a store written before the module lowered: U+A7CB left as it was, and the record without a lowering.
+        # As a store written before the module lowered: U+A7CB left as the runtime's or the database's own lowering
+        # left it, and the record without a lowering.
         await set_copy(pm, label, "a1", "\ua7cbx@x.com")
         await pm.execute(
             QuerySpecification[Any](

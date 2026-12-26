@@ -5,9 +5,9 @@ label has its copy, in the store's own language. drivine4j's `LowerCopyStatement
 The graph engines keep the record on the store's `DrivineStore` node, as a list of entries under `lowered`, each the
 JSON array `["<label>","<property>"]` with nothing between its parts and only a backslash and a quote escaped. Oracle
 Oracle, Postgres and SQLite keep it as a row of the graph's catalog, of kind `LOWER_COPY`, with the property as the
-one item of `properties`, and no `name` or `object_name`. Its `details` are `{}`, but on SQLite, whose copies the
-module's `drivine_lower` lowers, where they are `{"lowering": "<LOWERING>"}`: the lowering the copies were filled in
-by, so copies filled in by another, or recorded before there was one, are filled in again (drivine-cypher-spec#960).
+one item of `properties`, no `name` or `object_name`, and `details` `{"lowering": "<LOWERING>"}`: the lowering the
+copies were filled in by, as the module lowers on each SQL store, so copies filled in by another, or recorded before
+there was one (`{}`), are filled in again once (drivine-cypher-spec#960).
 All are drivine4j's, so a record one library wrote is read by the others.
 """
 
@@ -29,13 +29,13 @@ LOWER_COPY_BATCH = 10_000
 """How many nodes one statement fills in: drivine4j's `LowerCopyCatalog.BATCH`."""
 
 LOWER_COPY_KIND = "LOWER_COPY"
-"""What a catalog row that records a copy filled in is of, on Oracle and Postgres: drivine4j's."""
+"""What a catalog row that records a copy filled in is of, on each SQL store: drivine4j's."""
 
-LOWERING = "6dbe5b5caee78baf"
+LOWERING = "09c087a042be55a5"
 """
 The version of the module's `drivine_lower`: its `LowerCopies.LOWERING`, the first 16 hex digits of the SHA-256 of the
 tables and rules it lowers by, which moves only where they do. The spec's `host.yaml` pins it as `drivine_lower`'s
-`version`, which the host spec test checks this against. SQLite's record holds it (see the module).
+`version`, which the host spec test checks this against. Each SQL store's record holds it (see the module).
 """
 
 LOWERED_LIST = "lowered"
@@ -73,8 +73,8 @@ class LowerCopyStatements:
     """Whether the record is kept on the store's `DrivineStore` node, which is made first where it isn't there."""
     stamped: bool = False
     """
-    Whether the store's copies are lowered by the module's `drivine_lower`, so its record holds the lowering they were
-    filled in by, and one that holds another, or none, is filled in again (SQLite's). A store lowering by its own rules
+    Whether the store's copies are lowered as the module lowers, so its record holds the lowering they were filled in
+    by, and one that holds another, or none, is filled in again: each SQL store's. A store lowering by its own rules
     holds none: a stamp written while it does would read as current once its copies move to the module's lowering.
     """
 

@@ -2,6 +2,7 @@
 # pyright: reportUnknownMemberType=false, reportUnknownVariableType=false, reportUnknownArgumentType=false
 from __future__ import annotations
 
+import json
 from collections.abc import Sequence
 from typing import Any
 
@@ -26,7 +27,13 @@ from drivine.backend.sql.sql_catalog import (
 from drivine.backend.sql.value_layout import held_key
 from drivine.model import lower_copies
 from drivine.schema.full_text_index_spec import FullTextIndexSpec
-from drivine.schema.lower_copy_statements import LOWER_COPY_KIND, LowerCopyStatements, Recording, catalog_entries
+from drivine.schema.lower_copy_statements import (
+    LOWER_COPY_KIND,
+    LOWERING,
+    LowerCopyStatements,
+    Recording,
+    catalog_entries,
+)
 from drivine.schema.range_index_spec import RangeIndexSpec
 from drivine.schema.schema_grammar import SchemaGrammar, portable_pins, sampled_node_id
 from drivine.schema.schema_item import SchemaItem
@@ -158,8 +165,10 @@ def oracle_schema_grammar(graph: OracleGraph) -> SchemaGrammar:
 def _lower_copies(graph: OracleGraph) -> LowerCopyStatements:
     """
     The lowercased copies on Oracle, as drivine4j's `OracleLowerCopies` writes them: a property of the node's JSON,
-    filled in by an update of the label's nodes that Oracle lowercases with `LOWER`, and removed where the property has
-    no value, which an empty text is on Oracle; recorded as a row of the graph's catalog, of kind `LOWER_COPY`. The
+    filled in by an update of the label's nodes that lowercases it with the graph's `<graph>_lower`, the module's
+    function that lowers as compiled `toLower()` does, and removed where the property has no value, which an empty text
+    is on Oracle; recorded as a row of the graph's catalog, of kind `LOWER_COPY`, which holds the lowering, so copies
+    filled in by another, Oracle's own `LOWER` among them, are filled in again once (drivine-cypher-spec#960). The
     number of nodes written is handed back as a row, from a block of its own. The property and its copy are read as
     CLOBs, so a text past the 4,000 bytes `JSON_VALUE` reads by default has its copy too; each is compared with a space
     after it, which makes a missing copy, a null and an empty text alike.
@@ -176,9 +185,9 @@ def _lower_copies(graph: OracleGraph) -> LowerCopyStatements:
     v_result  SYS_REFCURSOR;
 BEGIN
     UPDATE {graph.nodes} n
-    SET n.props = JSON_TRANSFORM(n.props, SET {path} = LOWER({value}) REMOVE ON NULL)
+    SET n.props = JSON_TRANSFORM(n.props, SET {path} = {graph.name}_lower({value}) REMOVE ON NULL)
     WHERE {has_labels("n", [label])}
-      AND DBMS_LOB.COMPARE({copy} || ' ', LOWER({value}) || ' ') <> 0
+      AND DBMS_LOB.COMPARE({copy} || ' ', {graph.name}_lower({value}) || ' ') <> 0
       AND ROWNUM <= {batch};
     v_written := SQL%ROWCOUNT;
     OPEN v_result FOR SELECT v_written AS "written" FROM dual;
@@ -186,7 +195,11 @@ BEGIN
 END;"""
 
     def record(label: str, property: str) -> Recording:
-        """Of two processes recording it at once, the second is refused on the catalog's key: taken as recorded."""
+        """
+        Of two processes recording it at once, the second is refused on the catalog's key: taken as recorded. A record
+        there already is stamped again, as copies filled in again for another lowering are (see lower_copy_statements).
+        """
+        stamp = sql_text(json.dumps({"lowering": LOWERING}, separators=(",", ":")))
         return Recording(
             f"""BEGIN
     MERGE INTO {graph.catalog} c
@@ -194,19 +207,22 @@ END;"""
                 sql_text(catalog_properties([property]))
             } AS properties FROM dual) k
     ON (c.kind = k.kind AND c.label = k.label AND c.properties = k.properties)
+    WHEN MATCHED THEN UPDATE SET c.details = {stamp}
     WHEN NOT MATCHED THEN INSERT (kind, label, properties, name, object_name, details)
-        VALUES (k.kind, k.label, k.properties, NULL, NULL, '{{}}');
+        VALUES (k.kind, k.label, k.properties, NULL, NULL, {stamp});
 EXCEPTION
     WHEN DUP_VAL_ON_INDEX THEN NULL;
 END;"""
         )
 
     return LowerCopyStatements(
-        read=f'SELECT label AS "label", properties AS "properties" FROM {graph.catalog} WHERE kind = '
+        read='SELECT label AS "label", properties AS "properties", '
+        f"JSON_VALUE(details, '$.lowering') AS \"lowering\" FROM {graph.catalog} WHERE kind = "
         f"{sql_text(LOWER_COPY_KIND)}",
         fill=fill,
         record=record,
         entries=catalog_entries,
+        stamped=True,
     )
 
 

@@ -135,7 +135,6 @@ class VectorIndexEntry:
     there: given as `graph.vectorTables`, so the procedure reads it (liberation-data/drivine-cypher-spec#834).
     """
 
-    @property
     def effective_name(self) -> str:
         """The name the module finds the index by: its own, or `<label>_<property>_vector`."""
         return self.name if self.name is not None else f"{self.label}_{self.property}_vector"
@@ -729,7 +728,7 @@ def _graph(
         written_graph["listTextStored"] = True
     if vector_indexes:
         written_graph["vectorIndexes"] = [it.written() for it in vector_indexes]
-        tables = {it.effective_name: it.table for it in vector_indexes if it.table is not None}
+        tables = {it.effective_name(): it.table for it in vector_indexes if it.table is not None}
         if tables:
             written_graph["vectorTables"] = tables
     return written_graph

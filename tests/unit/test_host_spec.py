@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
@@ -30,11 +30,12 @@ from drivine.connection.postgres.postgres_connection import PostgresConnection
 from drivine.connection.sqlite import sqlite_connection
 from drivine.connection.sqlite.sqlite_connection import SqliteConnection
 from drivine.connection.sqlite.sqlite_session import SqliteSession
-from drivine.cypher.shared_compiler import SharedStore, compile_cypher
+from drivine.cypher.shared_compiler import SharedStore, VectorIndexEntry, compile_cypher
 from drivine.cypher.sql.compiled_cypher import CompiledCypher
 from drivine.query.query_specification import QuerySpecification
 from drivine.query.statement import Statement
 from drivine.schema.lower_copy_statements import LOWERING
+from tests.cypher import vector_spec
 from tests.cypher.cypher_spec import Step, canonical, expanded, load, read
 
 CASES: list[dict[str, Any]] = read("host.yaml")["cases"]
@@ -90,13 +91,7 @@ class Hold:
     the read step reads."""
 
 
-HELD: dict[str, list[Hold]] = {
-    # The vector index's side table (liberation-data/drivine-cypher-spec#834): the module's drivine_vector_pack and
-    # drivine_similarity, which this library's own drivine_similarity is registered over, and a BLOB's value, which the
-    # runner doesn't read yet.
-    "drivine_vector_pack": [Hold(671, (1, 2, 3, 7), pairs=True)],
-    "drivine_similarity": [Hold(671, (1, 2, 3, 4, 6, 8, 9, 10, 11, 12, 13, 14, 15, 16), pairs=True)],
-}
+HELD: dict[str, list[Hold]] = {}
 """The holds of each case, by its name: see Hold. As Drivine for TypeScript's."""
 
 
@@ -386,14 +381,21 @@ class _PostgresClient:
 STORES: dict[str, SharedStore] = {"sqlite": "SQLITE", "postgres": "POSTGRES", "oracle": "ORACLE"}
 
 
-def compiled_on(store: str, steps: list[Step]) -> list[CompiledCypher]:
-    """The steps that run on `store`, compiled to its SQL by the shared compiler: those it refuses left out."""
+def compiled_on(store: str, steps: list[Step], vector_indexes: Sequence[VectorIndexEntry] = ()) -> list[CompiledCypher]:
+    """
+    The steps that run on `store`, compiled to its SQL by the shared compiler: those it refuses left out. A statement
+    that searches a vector index finds `vector_indexes`, as a connection gives it the graph's.
+    """
     statements: list[CompiledCypher] = []
     for step in steps:
         if not step.runs_on(store):
             continue
         try:
-            statements.append(compile_cypher(step.cypher, expanded(step.parameters), STORES[store], "g"))
+            statements.append(
+                compile_cypher(
+                    step.cypher, expanded(step.parameters), STORES[store], "g", vector_indexes=vector_indexes
+                )
+            )
         except Exception:  # noqa: S112
             # A step the store refuses relies on nothing here.
             continue
@@ -413,7 +415,17 @@ def paired(case: dict[str, Any]) -> None:
             return
         raise ValueError(f"{case['name']}: pairs no store case")
     steps: list[Step] = []
+    indexes: list[VectorIndexEntry] = []
     for file, names in pairs.items():
+        if file == "vector.yaml":
+            # Its statements search the indexes it makes, each with its side table, as SQLite makes it since form 3
+            # (liberation-data/drivine-cypher-spec#834): the procedure reads the table there.
+            indexes.extend(
+                VectorIndexEntry(
+                    it.label, it.property, it.dimensions, it.similarity, it.name, f"g_v2_{it.label}{it.property}_pairs"
+                )
+                for it in vector_spec.load().indexes
+            )
         spec = load(file)
         for name in names:
             found = next((it for it in spec.cases if it.name == name), None)
@@ -423,7 +435,7 @@ def paired(case: dict[str, Any]) -> None:
     sqlite: list[CompiledCypher] | None = None
     functions = list(dict.fromkeys(it["function"] for it in case["steps"] if "function" in it))
     for name in functions:
-        sqlite = sqlite if sqlite is not None else compiled_on("sqlite", steps)
+        sqlite = sqlite if sqlite is not None else compiled_on("sqlite", steps, indexes)
 
         def calls(sql: str, name: str = name) -> bool:
             return holds_regexp(sql) if name == "regexp" else f"{name}(" in sql
@@ -434,7 +446,7 @@ def paired(case: dict[str, Any]) -> None:
     for store, non_finite in dict.fromkeys((it["store"], bool(it["nonFinite"])) for it in reads):
         if store not in STORES:
             raise ValueError(f"{case['name']}: no compiler for {store}")
-        statements = sqlite if store == "sqlite" and sqlite is not None else compiled_on(store, steps)
+        statements = sqlite if store == "sqlite" and sqlite is not None else compiled_on(store, steps, indexes)
         if not any(it.non_finite is non_finite for it in statements):
             raise Mismatch(f"{case['name']}: no step of its pairs compiles on {store} with nonFinite {non_finite}")
 

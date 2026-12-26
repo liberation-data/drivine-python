@@ -129,6 +129,16 @@ class VectorIndexEntry:
     dimensions: int
     similarity: Literal["COSINE", "EUCLIDEAN"]
     name: str | None = None
+    table: str | None = None
+    """
+    On SQLite, the side table of packed embeddings the record names (its `object_name`), where it and its queue are
+    there: given as `graph.vectorTables`, so the procedure reads it (liberation-data/drivine-cypher-spec#834).
+    """
+
+    @property
+    def effective_name(self) -> str:
+        """The name the module finds the index by: its own, or `<label>_<property>_vector`."""
+        return self.name if self.name is not None else f"{self.label}_{self.property}_vector"
 
     def written(self) -> dict[str, Any]:
         """The index as the request has it, `{name, label, property, dimensions, similarity}`."""
@@ -703,7 +713,7 @@ def _graph(
     so the module writes an equality with a value through that index only where it is told it is there (its README,
     "Fragments"); Postgres's and SQLite's answer it without being told. `vector_indexes` are written on every store
     where there are any, which is only for a statement that may search one (see vector_index_records), so every other
-    request is byte for byte as it was.
+    request is byte for byte as it was, and on SQLite the side table of each that has one, as `vectorTables`.
     """
     written_graph = _store_graph(
         store,
@@ -719,6 +729,9 @@ def _graph(
         written_graph["listTextStored"] = True
     if vector_indexes:
         written_graph["vectorIndexes"] = [it.written() for it in vector_indexes]
+        tables = {it.effective_name: it.table for it in vector_indexes if it.table is not None}
+        if tables:
+            written_graph["vectorTables"] = tables
     return written_graph
 
 

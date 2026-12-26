@@ -86,10 +86,14 @@ def records(store: SharedStore, graph: str) -> str:
             f"'details' VALUE c.details RETURNING JSON) AS \"item\" FROM {catalog} c WHERE c.kind IN ({kinds}) "
             "ORDER BY c.label, c.properties"
         )
+    # On SQLite, the side table of packed embeddings the record names, where it and its queue are there: one dropped by
+    # hand is searched through each node's JSON, as an index of form 2 is (liberation-data/drivine-cypher-spec#834).
     return (
         f"{JSON_ROWS}\n"
         "SELECT json_object('label', c.label, 'properties', json(c.properties), 'name', c.name, "
-        f"'details', json(c.details)) AS \"item\" FROM {catalog} c WHERE c.kind = {kind} ORDER BY c.label, c.properties"
+        "'details', json(c.details), 'table', CASE WHEN c.object_name IS NOT NULL AND (SELECT COUNT(*) FROM "
+        "sqlite_master m WHERE m.type = 'table' AND m.name IN (c.object_name, c.object_name || '_q')) = 2 "
+        f'THEN c.object_name END) AS "item" FROM {catalog} c WHERE c.kind = {kind} ORDER BY c.label, c.properties'
     )
 
 
@@ -140,7 +144,10 @@ def _entry(item: Mapping[str, Any]) -> VectorIndexEntry | None:
     if len(listed) != 1 or dimensions is None or dimensions < 1:
         return None
     if similarity == "COSINE" or similarity == "EUCLIDEAN":
-        return VectorIndexEntry(label, str(listed[0]), dimensions, similarity)
+        table = item.get("table")
+        return VectorIndexEntry(
+            label, str(listed[0]), dimensions, similarity, table=table if isinstance(table, str) else None
+        )
     return None
 
 

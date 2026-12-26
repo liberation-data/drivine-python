@@ -90,7 +90,13 @@ class Hold:
     the read step reads."""
 
 
-HELD: dict[str, list[Hold]] = {}
+HELD: dict[str, list[Hold]] = {
+    # The vector index's side table (liberation-data/drivine-cypher-spec#834): the module's drivine_vector_pack and
+    # drivine_similarity, which this library's own drivine_similarity is registered over, and a BLOB's value, which the
+    # runner doesn't read yet.
+    "drivine_vector_pack": [Hold(671, (1, 2, 3, 7), pairs=True)],
+    "drivine_similarity": [Hold(671, (1, 2, 3, 4, 6, 8, 9, 10, 11, 12, 13, 14, 15, 16), pairs=True)],
+}
 """The holds of each case, by its name: see Hold. As Drivine for TypeScript's."""
 
 

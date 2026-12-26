@@ -103,11 +103,14 @@ the store, and `<graph>_list_text`, by which `toString()` writes a list whose ki
 property's, as Neo4j writes it (`[1, a]`), `<graph>_text_float`, which reads a text for `toFloat()` as Neo4j does
 (`'1_000'`, `'0x10'`, `'1.5F'`), and `<graph>_fail`, which fails a statement refused only as a row reaches the refusal
 (`keys()` of a list, arithmetic of a truth value, a read of a node the statement deleted) with `ORA-20419` and the
-refusal's own message. drivine4j and Drivine for TypeScript make them byte for byte alike. Making them takes
-`CREATE PROCEDURE`, which the `RESOURCE` role grants, as well as the `CREATE TABLE` the tables take. A store an earlier
-version made gains those it lacks the next time a pool first connects to the graph. Where the user that makes the graph
-may not make a function, the graph is made without them, and Drivine logs a warning once for the graph when a statement
-would call one, and looks for it again a minute later. Until then, without `<graph>_nulls_equal`, a statement that
+refusal's own message, and `<graph>_lower`, `<graph>_lower_short`, `<graph>_upper` and `<graph>_upper_short`, by which
+`toLower()` and `toUpper()` lower and upper a text as Neo4j does, and a save and an ensure lower a
+[`CaseInsensitive`](06-fragments-and-views.md#lookups-that-ignore-case) field's copy. drivine4j and Drivine for
+TypeScript make them byte for byte alike. Making them takes `CREATE PROCEDURE`, which the `RESOURCE` role grants, as
+well as the `CREATE TABLE` the tables take. A store an earlier version made gains those it lacks the next time a pool
+first connects to the graph. Where the user that makes the graph may not make a function, the graph is made without
+them, and Drivine logs a warning once for the graph when a statement would call one, and looks for it again a minute
+later. Until then, without `<graph>_nulls_equal`, a statement that
 writes, or the step of a `reduce`, compares two lists or maps that hold a null and differ as JSON as false, where Cypher
 may give null (`a = b`, of `[null] AS a, [1] AS b`), and a read declares the function itself. `<graph>_text_float` is
 looked for with it: without one of them, a read declares those it calls, and a statement that writes, or a `reduce`'s
@@ -119,10 +122,14 @@ inline, but arithmetic on a temporal value read from the store, of a kind the st
 ([drivine4j#418](https://github.com/liberation-data/drivine4j/issues/418)). Without `<graph>_fail`, such a refusal fails
 the same statements at the same rows by reading its message as a number: `ORA-01722`, which names only the message's
 first character ([drivine-cypher-spec#400](https://github.com/liberation-data/drivine-cypher-spec/issues/400)); ensure
-the graph once to have the message. A statement of the query DSL that would call one
-the session may not call (a comparison of a list or a map that holds a null with another, or an order by arithmetic of
-a property, which may hold a date) is refused with a `DrivineError` that names it, where compiled Cypher is compiled
-again without a comparison's function.
+the graph once to have the message. Without the functions of casing, which are looked for together, `toLower()` and
+`toUpper()`, in compiled Cypher and in the query DSL's `eq_ignore_case` and `contains_ignore_case` alike, write the
+casing out where they are read, and a save and an ensure lower a copy so: the same text, but Oracle may run out of
+memory parsing a statement that groups and orders by one (`ORA-04036`)
+([drivine-cypher-spec#919](https://github.com/liberation-data/drivine-cypher-spec/issues/919)). A statement of the
+query DSL that would call one of the others the session may not call (a comparison of a list or a map that holds a null
+with another, or an order by arithmetic of a property, which may hold a date) is refused with a `DrivineError` that
+names it, where compiled Cypher is compiled again without a comparison's function.
 
 On Postgres, `DATABASE_NAME` is the database, and `DATABASE_DEFAULT_GRAPH_PATH` names the graph, `drivine` by default:
 see [Postgres](#postgres). On either, Cypher you write is compiled to SQL: see

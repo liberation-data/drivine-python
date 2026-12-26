@@ -8,8 +8,8 @@ lowercased copies run the form the module lowers by with the lowering written ou
 `casingStored` false. drivine4j's OracleStoredFunctionsTest, CypherCompileTest and OracleSavePlanTest of
 drivine4j#1027.
 
-The compiler this is built on, 0.70.0, has neither the probe, the flag nor the lowering: the module's answers are faked
-here (`module_casing`, `compiler_casing`), and what only the real 0.71.0 module gives is marked xfail.
+The module's answers are faked here (`module_casing`, `compiler_casing`), so each path is driven on either answer;
+what the real module of 0.71.0 gives is checked at the end.
 """
 
 from __future__ import annotations
@@ -252,6 +252,23 @@ async def test_a_filter_that_ignores_case_is_written_with_the_casing_out_where_t
     # A session found to call them is remembered by the manager; one that may not is asked again by the connection,
     # which remembers it for ABSENT_FOR.
     assert session.checks == [casing_probe(g)]
+
+
+async def test_a_filter_is_written_to_call_them_where_the_manager_has_no_connection_of_its_own_to_ask_on(
+    compiler_casing: list[dict[str, Any]],
+):
+    # A persistence manager that names no provider has no schema connection: nothing is asked, and the filter calls the
+    # functions, as drivine4j writes it, rather than fail.
+    g = a_graph()
+    session = Session()
+    recording = Recording(session, g)
+    del recording.provider
+    gom = StatelessGraphObjectManager(recording)
+    model = ModelRegistry().fragment(Named)
+    written, _ = await gom._condition(model, refs(Named).name.eq_ignore_case("Ada"), None)  # pyright: ignore[reportPrivateUsage]
+    assert written is not None and "/*drivine:calls casing*/" in written
+    assert casing_flags(compiler_casing) == [True]
+    assert session.run == []
 
 
 async def test_a_grouped_read_that_ignores_case_is_written_with_the_casing_out_where_the_session_may_not_call_them(

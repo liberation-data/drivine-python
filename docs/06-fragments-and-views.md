@@ -140,11 +140,12 @@ await gom.load_all(Account, where=refs(Account).email.eq_ignore_case("Ada@Exampl
 - **The copy.** Every `save`, `create`, `update`, `save_all`, `patch` and `patch_all`, and the save of a view's root
   and related nodes, writes a lowercased copy of the property beside it, under `__drivine.lower.<property>` (the name it
   is stored under, after `GraphProperty`); on a SQL store, which holds a property named `$mail` as `$$mail`, the copy
-  is still `__drivine.lower.$mail`. The database lowercases it, as it lowercases the value a lookup compares with, so
-  drivine-python, drivine4j and TypeScript's Drivine store and match the same thing. A property with no value has no
-  copy. A load doesn't read it, and a flat `PropertyBag` never holds it. The copy is no part of whether a save changed
-  the node, so a save that only fills one in keeps the node's stamp. Cypher you send yourself doesn't: see
-  [below](#cypher-of-your-own).
+  is still `__drivine.lower.$mail`. It is lowercased as Cypher's `toLower()` lowercases the value a lookup compares
+  with, as Neo4j's does, not by a SQL store's own `lower`: by the graph's `<graph>_lower` on Oracle and Postgres and by
+  `drivine_lower` on SQLite, the shared module's. So drivine-python, drivine4j and TypeScript's Drivine store and match
+  the same thing. A property with no value has no copy. A load doesn't read it, and a flat `PropertyBag` never holds
+  it. The copy is no part of whether a save changed the node, so a save that only fills one in keeps the node's stamp.
+  Cypher you send yourself doesn't: see [below](#cypher-of-your-own).
 - **The index.** `RangeIndex(ignore_case=True)`, `Unique(ignore_case=True)`, `range_index(label, property,
   ignore_case=True)` and `uniqueness_constraint(label, property, ignore_case=True)` are made over the copy, under their
   own names, `<Label>_<property>_ci_range` and `_ci_unique`. One that ignores case is refused on a field that isn't
@@ -153,7 +154,12 @@ await gom.load_all(Account, where=refs(Account).email.eq_ignore_case("Ada@Exampl
   ([FalkorDB#551](https://github.com/FalkorDB/FalkorDB/issues/551)), so it is refused there; its range index works.
 - **Filling it in.** Ensuring an item that ignores case first fills the copy in on every node of the label that lacks
   it, 10,000 nodes a statement, and records that every node has it: on the store's `DrivineStore` node on the graph
-  engines, in the graph's catalog on Oracle and Postgres. An item made anew, or recreated, fills the copies in again.
+  engines, in the graph's catalog on Oracle, Postgres and SQLite. An item made anew, or recreated, fills the copies in
+  again. A SQL store's record holds the version of the lowering the copies were filled in by: an ensure fills in again,
+  once, copies recorded by another or by none, as an earlier version recorded them (on Oracle and Postgres it lowered
+  them by the store's own `lower`)
+  ([drivine-cypher-spec#960](https://github.com/liberation-data/drivine-cypher-spec/issues/960)), and until then a
+  lookup lowercases the property, as below.
   On Oracle, Postgres and SQLite every ensure also fills in again the copy of a property named with a `$`, though
   recorded: an earlier version wrote none, or wrote it under the held name, `__drivine.lower.$$mail`, which no lookup
   reads, so a node it saved is missed by a lookup until an ensure has run.

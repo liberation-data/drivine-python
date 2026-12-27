@@ -70,6 +70,8 @@ class SqliteConnection(Connection):
 
             def without() -> tuple[str, Any]:
                 nonlocal ran
+                if catch_up.without is None:
+                    return statement, parameters
                 ran = _replanned(finalized, catch_up)
                 replanned, values, _ = _compiled(ran, self.graph, indexes)
                 return replanned, values
@@ -86,7 +88,7 @@ class SqliteConnection(Connection):
         else:
             run = self.session.query_writing if compiled and _writes(statement) else self.session.query
             rows = await concurrency.blocking(run, statement, parameters, on=self.session.thread)
-        # The statement that ran: on a catch-up that couldn't write, the search planned again.
+        # The statement that ran: on a full-text catch-up that couldn't write, the search planned again.
         log_statement(self.session_id, ran, start)
         if compiled:
             # A compiled statement's row is its one column, as a graph engine's record of one column is its value.
@@ -165,6 +167,7 @@ def _replanned(spec: QuerySpecification[T], catch_up: FullTextCatchUp) -> QueryS
     The full-text search `spec` planned with no FTS5 table, with its values: the caller's and the view's, which the
     search planned again binds alike, and its own.
     """
+    assert catch_up.without is not None
     without = catch_up.without()
     assert spec.statement is not None
     replanned = copy.copy(spec)

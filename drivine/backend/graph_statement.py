@@ -33,12 +33,14 @@ class FullTextCatchUp:
     only where it gives 1 runs `statements`, then the search, all three in one snapshot of the file. Where `statements`
     can't write, on a file the connection can't write, one another connection keeps locked, or one written since the
     snapshot began, it runs `without()` in their place, in the same snapshot: the same search planned with no such
-    table, which reads no part of the index, slower and never stale (see SqliteSession.searched).
+    table, which reads no part of the index, slower and never stale (see SqliteSession.searched). A vector search has no
+    `without`: it is run as it is, as it reads each node the queue holds from its JSON beside the table, so it is right
+    however far behind the table is.
     """
 
     behind: str
     statements: tuple[str, ...]
-    without: Callable[[], GraphStatement] = field(compare=False)
+    without: Callable[[], GraphStatement] | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True)

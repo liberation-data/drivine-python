@@ -18,7 +18,7 @@ from drivine.backend.sqlite.sqlite_graph import (
     path,
 )
 from drivine.backend.sqlite.sqlite_views import SqliteViews
-from drivine.cypher.shared_compiler import VectorIndexFound, VectorSearchPlan, full_text_search, vector_search
+from drivine.cypher.shared_compiler import VectorSearchPlan, full_text_search, vector_search
 from drivine.drivine_error import DrivineError
 from drivine.model.graph_view_model import GraphViewModel
 from drivine.model.target_model import TargetModel
@@ -49,9 +49,9 @@ class SqliteSearch:
         """
         The search, as the shared module plans it (its `vector` request): its candidates, each a node row and its score,
         nearest first, filtered and trimmed here. Where the index's record names its side table of packed embeddings
-        (`search.index`), the statement reads it, and carries the plan's catch-up, which the connection runs first, and
-        the same search planned through each node's JSON, which it runs where the catch-up can't write (see
-        FullTextCatchUp, liberation-data/drivine-cypher-spec#834).
+        (`search.index`), the statement reads it, and carries the plan's catch-up, which the connection runs first.
+        Where the catch-up can't write, the search is run as it is: it reads each node the queue holds from its JSON
+        beside the table (see FullTextCatchUp, liberation-data/drivine-cypher-spec#834).
         """
         planned = self.nearest_plan(target, search)
         statement = self._ranked(
@@ -66,17 +66,7 @@ class SqliteSearch:
         statement = replace(statement, vector_parameter=planned.vector)
         if planned.behind is None:
             return statement
-        index = search.index
-        without = replace(search, index=VectorIndexFound(index.dimensions) if index is not None else None)
-
-        def through_json() -> GraphStatement:
-            # The query vector is bound once, under the name of the plan run first.
-            replanned = self.nearest(target, without)
-            if replanned.vector_parameter != planned.vector:
-                raise DrivineError("The vector search through each node's JSON binds its vector under another name.")
-            return replanned
-
-        return replace(statement, catch_up=FullTextCatchUp(planned.behind, planned.catch_up, through_json))
+        return replace(statement, catch_up=FullTextCatchUp(planned.behind, planned.catch_up))
 
     def nearest_plan(self, target: TargetModel, search: NearestSearch) -> VectorSearchPlan:
         """The module's plan of the search's candidates: see `nearest`."""

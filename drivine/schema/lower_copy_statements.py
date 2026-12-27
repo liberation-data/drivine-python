@@ -3,8 +3,8 @@ The statements that fill in the lowercased copies of a property (see lower_copie
 label has its copy, in the store's own language. drivine4j's `LowerCopyStatements`.
 
 The graph engines keep the record on the store's `DrivineStore` node, as a list of entries under `lowered`, each the
-JSON array `["<label>","<property>"]` with nothing between its parts and only a backslash and a quote escaped. Oracle
-Oracle, Postgres and SQLite keep it as a row of the graph's catalog, of kind `LOWER_COPY`, with the property as the
+JSON array `["<label>","<property>"]` with nothing between its parts and only a backslash and a quote escaped. Oracle,
+Postgres and SQLite keep it as a row of the graph's catalog, of kind `LOWER_COPY`, with the property as the
 one item of `properties`, no `name` or `object_name`, and `details` `{"lowering": "<LOWERING>"}`: the lowering the
 copies were filled in by, as the module lowers on each SQL store, so copies filled in by another, or recorded before
 there was one (`{}`), are filled in again once (drivine-cypher-spec#960).

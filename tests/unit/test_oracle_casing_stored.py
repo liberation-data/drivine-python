@@ -26,6 +26,7 @@ import pytest
 from drivine import (
     CaseInsensitive,
     DatabaseType,
+    DrivineError,
     NodeFragment,
     NodeId,
     QuerySpecification,
@@ -33,6 +34,7 @@ from drivine import (
     sql_statement,
 )
 from drivine.backend.graph_statement import GraphStatement
+from drivine.backend.nearest_search import NearestSearch
 from drivine.backend.oracle.oracle_backend import OracleBackend
 from drivine.backend.oracle.oracle_graph import OracleGraph
 from drivine.backend.oracle.oracle_stored_functions import OracleStoredFunctions
@@ -316,6 +318,19 @@ async def test_a_views_own_fragments_are_written_with_the_casing_out_where_the_s
     assert session.checks == [casing_probe(g)]
 
 
+def test_a_backend_without_casing_writes_a_views_own_fragments_with_the_flag_off_on_a_load_and_a_search(
+    monkeypatch: pytest.MonkeyPatch, compiler_casing: list[dict[str, Any]]
+):
+    monkeypatch.setattr(sys.modules[__name__], "CASED", ('"order"',))
+    model = ModelRegistry().view(ActorStats)
+    backend = OracleBackend(OracleGraph("g")).without_casing()
+    search = NearestSearch("Person", "embedding", "COSINE", 3)
+    for statement in (backend.load_all_views(model), backend.load_view(model), backend.nearest(model, search)):
+        assert statement.calls is None or not statement.calls.casing
+    flags = casing_flags(compiler_casing)
+    assert flags and not any(flags)
+
+
 # The save's block and the fill of the lowercased copies: both forms, the session runs the one it may.
 
 
@@ -438,6 +453,33 @@ async def test_the_schema_executor_runs_the_form_the_session_may(casing: int | s
     await executor.run("BEGIN stored; END;", None, casing_inline="BEGIN inline; END;")
     assert session.statements == ["BEGIN stored; END;" if casing == "found" else "BEGIN inline; END;"]
     assert await executor.casing_stored() == (casing == "found")
+
+
+async def test_a_schema_connection_the_probe_fails_on_is_released_and_the_error_wrapped():
+    released: list[Any] = []
+
+    class Releasing(Provider):
+        async def connect(self) -> OracleConnection:
+            async def release(session: Any) -> None:
+                released.append(session)
+
+            return OracleConnection(self.session, release, "s", self.graph_name, "db|me")
+
+    session = Session(casing=(600,))
+    executor = SchemaExecutor(Releasing(session, a_graph()))  # pyright: ignore[reportArgumentType]
+    with pytest.raises(DrivineError, match="ORA-00600"):
+        await executor.casing_stored()
+    assert released == [session]
+
+
+def test_a_module_that_writes_no_lowering_is_refused_as_older_than_this_drivine(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from drivine.backend import store_statements as statements
+
+    monkeypatch.setattr(statements, "_answer", lambda *_: {})
+    with pytest.raises(DrivineError, match="drivine-cypher-compiler is older"):
+        lowering("g", "t", True)
 
 
 # The schema plan: asked with casingStored as the probe finds it, on the start and every resume.

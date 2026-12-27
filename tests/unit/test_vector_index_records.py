@@ -707,3 +707,13 @@ def test_an_unnamed_record_over_no_text_property_holds_no_name(property: Any) ->
     alias = f"Chunk_{property}_vector"
     found = records.entries([item(name=None, properties=[property]), item(aliases=[alias])])
     assert [it.name for it in found] == ["Chunk_embedding_vector", alias]
+
+
+def test_an_unnamed_record_is_warned_of_by_its_default_name_and_one_left_out_for_its_size_isnt(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """As drivine4j's `of` warns: only of a record left out for its similarity alone, named as a search names it."""
+    graph = f"warned_{uuid.uuid4().hex[:8]}"
+    records.entries([item(name=None, similarity="DOT"), item(name="sized", dimensions=0, similarity="DOT")], graph)
+    (warning,) = [it.getMessage() for it in caplog.records if it.levelno == logging.WARNING]
+    assert "Chunk_embedding_vector" in warning and "sized" not in warning

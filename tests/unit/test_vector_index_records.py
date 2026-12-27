@@ -270,6 +270,74 @@ def test_leaves_out_a_record_whose_json_size_isnt_a_whole_number_drivine4j_takes
     )
 
 
+@pytest.mark.parametrize("dimensions", ['"+3"', '"\u0663"', '"\uff13"'])
+def test_reads_a_size_drivine4js_biginteger_reads_too(dimensions: str) -> None:
+    """A sign, and a decimal digit of another script, which Java's `Character.digit` reads, as Python's Decimal does."""
+    record = item()
+    record["details"] = f'{{"dimensions": {dimensions}, "similarity": "COSINE"}}'
+    (found,) = records.entries([record])
+    assert found.dimensions == 3
+
+
+@pytest.mark.parametrize(
+    "dimensions",
+    [
+        '"3_000"',
+        '"1_0"',
+        "1E999999999",
+        '"1E999999999"',
+        "1E+999999999999999999999",
+        '"1E+999999999999999999999"',
+        '"NaN"',
+        '"Infinity"',
+        '"sNaN"',
+        '"0x10"',
+        '"-0"',
+        "9" * 5000,
+    ],
+)
+def test_leaves_out_a_record_whose_size_drivine4j_refuses_and_it_still_holds_its_name(dimensions: str) -> None:
+    """
+    Python's Decimal reads `3_000` as 3000, where drivine4j's BigDecimal refuses it; a size of a billion digits is
+    refused at once, not built; and one past what a Decimal holds, or of more digits than Python reads as an int, leaves
+    out its record alone, which still holds its name, rather than failing the read. Read from the record's text, as
+    SQLite gives it whole.
+    """
+    record = json.dumps(item(name="chunk_cos")).replace('"dimensions": 3', f'"dimensions": {dimensions}')
+    assert records.entries([{"item": record}, item(aliases=["chunk_cos"])]) == (
+        VectorIndexEntry("Chunk", "embedding", 3, "COSINE", "Chunk_embedding_vector"),
+    )
+
+
+@pytest.mark.parametrize(
+    "dimensions",
+    [
+        float("nan"),
+        float("inf"),
+        1e300,
+        2**31,
+        -(2**31),
+        Decimal("sNaN"),
+        Decimal("NaN"),
+        Decimal("3.0000000000000000001"),
+        Decimal("1E999999999"),
+    ],
+)
+def test_leaves_out_a_record_whose_size_a_driver_gives_as_no_whole_java_int(dimensions: Any) -> None:
+    """A number as psycopg (a float) or Oracle's driver (a Decimal) may give it, read without failing the read."""
+    assert records.entries([item(name="other", dimensions=dimensions), item()]) == (
+        VectorIndexEntry("Chunk", "embedding", 3, "COSINE", "Chunk_embedding_vector"),
+    )
+
+
+def test_a_number_as_a_records_similarity_past_what_a_decimal_holds_is_none_drivine_knows() -> None:
+    record = item(name="other")
+    record["details"] = '{"dimensions": 3, "similarity": 1E+999999999999999999999}'
+    assert records.entries([record, item()]) == (
+        VectorIndexEntry("Chunk", "embedding", 3, "COSINE", "Chunk_embedding_vector"),
+    )
+
+
 @pytest.mark.parametrize("similarity", [None, "absent"])
 def test_a_record_that_names_no_similarity_measures_by_cosine(similarity: Any) -> None:
     record = item(similarity=similarity)

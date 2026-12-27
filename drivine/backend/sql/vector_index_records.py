@@ -210,11 +210,24 @@ def _document(value: Any) -> Any:
         value = value.decode()
     if isinstance(value, str):
         try:
-            # A fraction read exactly, so a size that isn't whole isn't rounded to one (see _whole).
-            return json.loads(value, parse_float=Decimal)
+            # A number read exactly, so a size that isn't whole isn't rounded to one (see _whole).
+            return json.loads(value, parse_float=_number, parse_int=_number)
         except ValueError:
             return None
     return value
+
+
+def _number(text: str) -> Decimal | float:
+    """
+    A JSON number as the decimal it is written as; NaN, which is no size nor similarity, for one whose exponent is past
+    what a Decimal holds (`1E+999999999999999999999`), which drivine4j's BigDecimal refuses too, so the record is left
+    out, still holding its name, rather than failing the read. A whole number is read so as well, as one of more digits
+    than `int` reads from text would leave the record out with its name.
+    """
+    try:
+        return Decimal(text)
+    except InvalidOperation:
+        return math.nan
 
 
 def _whole(value: Any) -> int | None:
@@ -223,7 +236,8 @@ def _whole(value: Any) -> int | None:
     `intValueExact` reads it, so `3.0` and `30E-1` are 3 and `3.0000000000000000001` is no whole number; None for
     anything else, and for one past a Java int, which the module can't take (liberation-data/drivine-cypher-spec#991).
     """
-    if isinstance(value, bool):
+    if isinstance(value, bool) or (isinstance(value, str) and "_" in value):
+        # Python's Decimal reads `3_000` as 3000, which drivine4j's BigDecimal refuses.
         return None
     if isinstance(value, float):
         # As a driver read a JSON number: exact only as far as a float is.
@@ -233,10 +247,10 @@ def _whole(value: Any) -> int | None:
             number = Decimal(value.strip() if isinstance(value, str) else value)
         except (InvalidOperation, TypeError, ValueError):
             return None
-    if number is None or not number.is_finite() or number != number.to_integral_value():
+    # Past a Java int is refused before `int`, which would take minutes over `1E999999999`'s billion digits.
+    if number is None or not number.is_finite() or number.copy_abs() > _JAVA_INT_MAX:
         return None
-    whole = int(number)
-    return whole if abs(whole) <= _JAVA_INT_MAX else None
+    return int(number) if number == number.to_integral_value() else None
 
 
 _JAVA_INT_MAX = 2_147_483_647

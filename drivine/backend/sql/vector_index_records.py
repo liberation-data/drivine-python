@@ -73,19 +73,23 @@ def records(store: SharedStore, graph: str) -> str:
     The query of every record of a vector index in the graph's catalog, each a JSON object `item` of its `label`,
     `properties`, `name` and `details`, as the schema listing writes it, without the listing's test that its object is
     there. On Oracle a record of the kind this library wrote before drivine4j's is read too (see `recorded_as`).
+    `details` is given as its JSON text, which `entries` reads exactly: each store's row reader would read a size as a
+    float, so that `3.0000000000000000001` would be taken as 3, where drivine4j refuses it.
     """
     catalog = f"{graph}_schema"
     kind = sql_text(CATALOG_KINDS["VECTOR"])
     if store == "POSTGRES":
         return (
             "SELECT jsonb_build_object('label', c.label, 'properties', c.properties::jsonb, 'name', c.name, "
-            f"'details', c.details) AS \"item\" FROM {catalog} c WHERE c.kind = {kind} ORDER BY c.label, c.properties"
+            f"'details', c.details::text) AS \"item\" FROM {catalog} c WHERE c.kind = {kind} "
+            "ORDER BY c.label, c.properties"
         )
     if store == "ORACLE":
         kinds = ", ".join(sql_text(it) for it in recorded_as("VECTOR"))
         return (
             "SELECT JSON_OBJECT('label' VALUE c.label, 'properties' VALUE JSON(c.properties), 'name' VALUE c.name, "
-            f"'details' VALUE c.details RETURNING JSON) AS \"item\" FROM {catalog} c WHERE c.kind IN ({kinds}) "
+            "'details' VALUE JSON_SERIALIZE(c.details RETURNING CLOB) RETURNING JSON) AS \"item\" "
+            f"FROM {catalog} c WHERE c.kind IN ({kinds}) "
             "ORDER BY c.label, c.properties"
         )
     # On SQLite, the side table of packed embeddings the record names, where it and its queue are there: one dropped by
@@ -93,7 +97,7 @@ def records(store: SharedStore, graph: str) -> str:
     return (
         f"{JSON_ROWS}\n"
         "SELECT json_object('label', c.label, 'properties', json(c.properties), 'name', c.name, "
-        f"'details', json(c.details), 'table', {side_table('c')}) AS \"item\" FROM {catalog} c WHERE c.kind = {kind} "
+        f"'details', c.details, 'table', {side_table('c')}) AS \"item\" FROM {catalog} c WHERE c.kind = {kind} "
         "ORDER BY c.label, c.properties"
     )
 

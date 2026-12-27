@@ -5,9 +5,12 @@ The spec's vector.yaml on each store it names, end to end: before each case the 
 vector indexes is made under its name, the graph is written, and the indexes are waited for; then each step runs as a
 queries.yaml step does (tests/integration/test_cypher_spec.run), its rows compared as a scored file's are, each float
 within 1e-6 and hits that score alike in any order. Postgres runs each case twice: with its indexes made, and with each
-index's catalog record kept and its HNSW index dropped, as SQLite always is, so that every node of the label is
-measured. The steps vector.yaml's `today` says a store fails are held in tests/cypher/cypher_spec.HELD["vector.yaml"],
-and must still fail.
+index's catalog record kept and its HNSW index dropped, so that every node of the label is measured. SQLite runs each
+case three times, as the spec's README asks ("SQLite's side table"): through each index's side table of packed
+embeddings while its queue still holds every node written, so that the search measures each from its JSON beside the
+table; after the table is caught up, so that it measures the packed embeddings; and with the index's record naming no
+table, as one an earlier version made is its record alone, so that the search reads each node's JSON. The steps
+vector.yaml's `today` says a store fails are held in tests/cypher/cypher_spec.HELD["vector.yaml"], and must still fail.
 
 Each SQL store's run has a graph of its own, dropped once the module's tests are done, so that the records an unindexed
 Postgres run leaves without their HNSW indexes meet no other run, and no other module meets what these wrote. Neo4j has
@@ -20,11 +23,12 @@ from __future__ import annotations
 import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 import pytest
 
 from drivine.backend.oracle.oracle_graph import OracleGraph
+from drivine.cypher.shared_compiler import VectorIndexFound, vector_search
 from drivine.query.statement import cypher_statement
 from drivine.schema.schema_item import SchemaItem
 from drivine.sync import (
@@ -37,7 +41,7 @@ from drivine.sync import (
     vector_index,
 )
 from tests.cypher.cypher_spec import Case
-from tests.cypher.vector_spec import FILE, check_holds, load
+from tests.cypher.vector_spec import FILE, VectorIndex, check_holds, load
 from tests.sync_integration.conftest import ORACLE, POSTGRES, SQLITE
 from tests.sync_integration.sql.new_graph import drop_graph, registry_on
 from tests.sync_integration.test_cypher_spec import query, run
@@ -50,23 +54,30 @@ LABELS = {it.label for it in SPEC.indexes}
 
 @dataclass(frozen=True)
 class Store:
-    """A store's registered database, and whether the HNSW indexes of its vector indexes are kept (Postgres alone)."""
+    """
+    A store's registered database, whether the HNSW indexes of its vector indexes are kept (Postgres alone), and on
+    SQLite how a case reads each index's side table: while it is behind (`queued`), once it is caught up (`caught-up`),
+    or not at all, its record naming none (`json`).
+    """
 
     database: str
     indexed: bool = True
+    side: Literal["queued", "caught-up", "json"] | None = None
 
 
 STORES = [
     Store("default"),
     *([Store("postgres"), Store("postgres", indexed=False)] if POSTGRES else []),
     *([Store("oracle")] if ORACLE else []),
-    *([Store("sqlite")] if SQLITE else []),
+    *([Store("sqlite", side=it) for it in ("queued", "caught-up", "json")] if SQLITE else []),
 ]
-"""The stores the environment has, Neo4j first: Postgres with its HNSW indexes and without."""
+"""The stores the environment has, Neo4j first: Postgres with its HNSW indexes and without, SQLite three ways."""
 
 
 def _id(store: Store) -> str:
     name = "neo4j" if store.database == "default" else store.database
+    if store.side is not None:
+        return f"{name}-{store.side}"
     return name if store.indexed else f"{name}-unindexed"
 
 
@@ -100,7 +111,8 @@ class Runner:
         hold it. A vector index on one of the file's labels that isn't the file's (another test's, of another size or
         under another name) is dropped first: on Neo4j, `IF NOT EXISTS` would leave the file's unmade beside one of the
         same label and property. An index on any other label is left as it is. On unindexed Postgres, each index's HNSW
-        index is dropped once it is made, and its record kept.
+        index is dropped once it is made, and its record kept; on SQLite, each index's side table is left as `side`
+        says.
         """
         self.clear()
         for item in self.held():
@@ -111,6 +123,9 @@ class Runner:
         if not self.store.indexed:
             self.drop_hnsw_indexes()
         query(self.pm, SPEC.graph)
+        if self.store.side is not None:
+            for index in SPEC.indexes:
+                self.side_table(index)
         if self.pm.type is DatabaseType.NEO4J:
             self.pm.execute(QuerySpecification[Any]("CALL db.awaitIndexes(60)"))
 
@@ -127,6 +142,49 @@ class Runner:
         )
         for it in made:
             self.pm.execute(QuerySpecification[Any](f"DROP INDEX IF EXISTS {it['object_name']}"))
+
+    def side_table(self, index: VectorIndex) -> None:
+        """
+        Leaves the index's side table as the run's `side` says: as the graph's writes left it, every node in its queue
+        and none in the table; caught up, by the catch-up the module plans before a search, its queue then empty; or
+        unnamed by the index's record, so that the catalog gives a search no table to read. The table itself is kept:
+        the node table's triggers write to it.
+        """
+        record = f"kind = 'VECTOR_INDEX' AND label = '{index.label}' AND properties = '[\"{index.property}\"]'"
+        if self.store.side == "json":
+            self.pm.execute(
+                QuerySpecification[Any](f"UPDATE {self.graph}_schema SET object_name = NULL WHERE {record}")
+            )
+            return
+        [table] = self.pm.query(
+            QuerySpecification[Any](f"SELECT object_name FROM {self.graph}_schema WHERE {record}").map(
+                lambda row: row["object_name"]
+            )
+        )
+        assert table, f"{index.name}'s record names no side table"
+        assert self.count(table) == 0, f"{index.name}'s side table holds nodes before its catch-up"
+        assert self.count(f"{table}_q") > 0, f"{index.name}'s queue holds none of the nodes written"
+        if self.store.side == "queued":
+            return
+        plan = vector_search(
+            "SQLITE",
+            self.graph or "",
+            [index.label],
+            index.property,
+            index.similarity,
+            index.dimensions,
+            1,
+            index=VectorIndexFound(index.dimensions, table),
+        )
+        assert plan.catch_up, f"The module plans no catch-up of {index.name}'s side table"
+        for statement in plan.catch_up:
+            self.pm.execute(QuerySpecification[Any](statement))
+        assert self.count(f"{table}_q") == 0, f"{index.name}'s queue isn't empty once caught up"
+        assert self.count(table) > 0, f"{index.name}'s side table holds none of the nodes once caught up"
+
+    def count(self, table: str) -> int:
+        [n] = self.pm.query(QuerySpecification[Any](f"SELECT COUNT(*) AS n FROM {table}").map(lambda it: it["n"]))
+        return n
 
     def clean_up(self) -> None:
         """

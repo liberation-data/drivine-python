@@ -208,7 +208,9 @@ same chunks.
 ### At scale
 
 On SQLite, `load_nearest` measures the embedding of every chunk of the label, so it is exact, and its cost grows with
-the number of chunks: there is no approximate index. That suits a personal or app-sized corpus. On
+the number of chunks: there is no approximate index. The vector index keeps each embedding packed in a side table, so
+a search reads 4 bytes a number rather than parsing JSON; the first search after a bulk load packs the chunks written
+since, so search once before serving. That suits a personal or app-sized corpus. On
 [Postgres](02-connecting.md#postgres) the vector index is a pgvector HNSW index, and on
 [Oracle](02-connecting.md#connecting) a table of embeddings beside the nodes: `load_nearest` is approximate through
 either. The same code runs there, with `register_databases` naming that store: the schema the assembly ensures is what

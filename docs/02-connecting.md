@@ -348,9 +348,10 @@ database in memory or in a temporary file. There is no migration: make a new fil
 
 - A save is the plan of steps Postgres's write function carries out, carried out by a function Drivine registers on
   each connection, `drivine_write`, under a savepoint: applied whole or not at all, in a transaction or not. The other
-  functions a statement calls are registered too: `drivine_delete`, `drivine_similarity` and `drivine_regexp_count`,
-  and the shared module's, loaded from its SQLite extension in the `drivine-cypher-compiler` wheel, `REGEXP` and
-  `drivine_lower` and `drivine_upper` among them (the lower and upper case of Java's `toLowerCase(Locale.ROOT)` and
+  functions a statement calls are registered too: `drivine_delete` and `drivine_regexp_count`, and the shared
+  module's, loaded from its SQLite extension in the `drivine-cypher-compiler` wheel, `REGEXP`, `drivine_similarity`
+  (scoring a vector search as the graph engines do), `drivine_vector_pack` (packing an embedding as a vector index
+  holds it), and `drivine_lower` and `drivine_upper` among them (the lower and upper case of Java's `toLowerCase(Locale.ROOT)` and
   `toUpperCase(Locale.ROOT)`, as Neo4j's `toLower()` and `toUpper()` give them, by the Unicode tables of Neo4j's JVM,
   where SQLite's lower and upper ASCII). A statement of yours may call them; a connection you open yourself has none of
   them.
@@ -365,8 +366,15 @@ database in memory or in a temporary file. There is no migration: make a new fil
   raw `where` is compared with the property's JSON, the tag a save holds it as, so `n.at = $when` finds nothing: compare
   dates in the query DSL.
 - A range index or a uniqueness constraint is a partial index over the property as a statement reads it, for the
-  label's nodes. A vector index is recorded and nothing is made for it: `load_nearest` measures every node of the
-  label. A full-text index is an FTS5 table of the label's nodes' words, which the node table's triggers queue each
+  label's nodes. A vector index is a side table of each node's embedding packed as 32-bit floats, with a queue of the
+  nodes written since it was caught up, kept by the node table's triggers. `load_nearest`, which the shared module
+  plans, measures each node of the label that holds an embedding of the vector's size: the nodes the table holds by
+  their packed embeddings, and each node queued since by its JSON, so it is right whatever the queue holds. It catches
+  the table up first, in one snapshot with the search as a full-text search does (below), and where it can't, it runs
+  as it is, only slower. A vector of another size than the index's measures every node's JSON, as does an index made
+  by an earlier version, a record alone, which the next `ensure` builds in place, keeping its name, queueing every
+  node of the label. A compiled `db.index.vector.queryNodes` reads the side table too, and each queued node's JSON
+  beside it. A full-text index is an FTS5 table of the label's nodes' words, which the node table's triggers queue each
   node written for, so a tool other than Drivine may write the file too; `load_matching` catches the table up before
   it reads it, and scores by BM25, as Postgres does. The check of whether the table is behind, its catch-up and the
   search read one snapshot of the file, in a transaction of the search's own or a savepoint in yours, so a write
@@ -376,7 +384,8 @@ database in memory or in a temporary file. There is no migration: make a new fil
   stale, without waiting for the lock; your transaction goes on. Where SQLite itself ends the transaction as the
   catch-up is turned away, a search outside a transaction of yours reads every node in a new one, and one within yours,
   which is then gone, raises the failure. After a bulk load, ensure the index or run one search
-  before serving: the first search catches the table up with every node written since, at about 37 µs a node. An index made by an earlier version is a record alone, and its search reads every node
+  before serving: the first search catches the table up with every node written since, at about 37 µs a node. A
+  full-text index made by an earlier version is a record alone, and its search reads every node
   of the label until it is made again: ensuring it keeps it, saying so once in a warning, and the index manager's
   `recreate` or SchemaManager's `recreate_all` makes its FTS5 table.
 - `matches` takes a regular expression in Java's dialect, as on drivine4j, matched against the whole value: a

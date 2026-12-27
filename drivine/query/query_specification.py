@@ -48,8 +48,9 @@ class QuerySpecification(Generic[T]):
         """
         self.full_text_catch_up: FullTextCatchUp | None = None
         """
-        Where the object manager wrote a SQLite full-text search that reads its index's FTS5 table, what brings the
-        table up to date before it runs: the connection's `query` runs it (see SqliteSession.searched).
+        Where the object manager wrote a SQLite search that reads its index's table, a full-text index's FTS5 table or a
+        vector index's side table, what brings the table up to date before it runs: the connection's `query` runs it
+        (see SqliteSession.searched).
         """
         self.casing_inline: str | None = None
         """

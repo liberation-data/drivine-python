@@ -1,7 +1,7 @@
 """
-A store made before `<graph>_list_text` (store layout drivine:17) or `<graph>_to_float` (drivine:18), read by a user
-who may not make it: the store's failure for the missing function is told apart, and says to ensure the graph
-(drivine-cypher-spec#346, #633).
+A store made before `<graph>_list_text` (store layout drivine:17), `<graph>_to_float` (drivine:18), or drivine:23's
+`<graph>_key_text` and functions of casing, read by a user who may not make it: the store's failure for the missing
+function is told apart, and says to ensure the graph (drivine-cypher-spec#346, #633, #919, #953, #966).
 """
 
 from typing import Any
@@ -53,6 +53,47 @@ def test_postgres_undefined_function_naming_the_graphs_text_float_says_to_ensure
     assert str(missing) == (
         "The graph 'g' needs ensuring by a user with DDL rights: its function g_to_float, which toFloat() of a text "
         "calls, is missing (it came with the store layout drivine:18) - see https://drivine.org/store-layout/23/"
+    )
+
+
+@pytest.mark.parametrize(
+    ("message", "name", "called_by"),
+    [
+        ("function g_key_text(text) does not exist", "g_key_text", "toString() of a map"),
+        ("function g_lower(text) does not exist", "g_lower", "toLower() of a text, or a lowercased copy"),
+    ],
+)
+def test_names_store_layout_23s_functions_where_postgres_has_none(message: str, name: str, called_by: str):
+    # Worded alike in the three libraries (liberation-data/drivine#993).
+    missing = missing_store_function(psycopg.errors.UndefinedFunction(message), "g")
+    assert missing is not None
+    assert str(missing) == (
+        f"The graph 'g' needs ensuring by a user with DDL rights: its function {name}, which {called_by} calls, is "
+        "missing (it came with the store layout drivine:23) - see https://drivine.org/store-layout/23/"
+    )
+
+
+@pytest.mark.parametrize(
+    ("oracle_name", "name", "called_by"),
+    [
+        ("G_LOWER_SHORT", "g_lower_short", "toLower() of a text, or a lowercased copy"),
+        ("G_UPPER_SHORT", "g_upper_short", "toUpper() of a text"),
+        ("G_LOWER", "g_lower", "toLower() of a text, or a lowercased copy"),
+        ("G_UPPER", "g_upper", "toUpper() of a text"),
+        ("G_KEY_TEXT", "g_key_text", "toString() of a map"),
+    ],
+)
+def test_names_oracles_function_by_its_whole_name_not_a_shorter_one_it_holds(
+    oracle_name: str, name: str, called_by: str
+):
+    text = f"ORA-06575: Package or function {oracle_name} is in an invalid state"
+    failure = oracledb.DatabaseError(type("Detail", (), {"code": 6575, "message": text})())
+    failure.args = (text,)
+    missing = missing_store_function(failure, "g")
+    assert missing is not None
+    assert (
+        f"its function {name}, which {called_by} calls, is missing (it came with the store layout drivine:23)"
+        in str(missing)
     )
 
 

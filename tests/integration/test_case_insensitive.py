@@ -266,8 +266,11 @@ class TestLookups:
         await asyncio.gather(
             *(StatelessGraphObjectManager(pm)._lower_copies().fill_in(label, [it], True) for it in properties * 2)
         )
-        recorded = await StatelessGraphObjectManager(pm)._lower_copies()._stored()
-        assert {it for it in recorded if it[0] == label} == {(label, it) for it in properties}
+        catalog = StatelessGraphObjectManager(pm)._lower_copies()
+        records = [it for it in await catalog._records() if it[0] == label]
+        # Each recorded once, and current: on a SQL store holding the module's lowering (drivine-cypher-spec#960).
+        assert sorted(it[:2] for it in records) == [(label, it) for it in properties]
+        assert catalog._current(records) == {(label, it) for it in properties}
 
     async def test_a_recreated_index_fills_the_copies_in_again(self, gom, pm, label):
         account = fragment(label)

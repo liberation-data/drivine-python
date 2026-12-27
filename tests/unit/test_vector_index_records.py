@@ -223,6 +223,23 @@ def test_a_blank_name_is_read_as_none_and_a_blank_alias_left_out_so_every_search
     assert "g_v2_Chunkembedding_1a2b3c" in compiled.sql
 
 
+def test_an_alias_that_isnt_text_is_left_out_rather_than_searched_by_its_printed_form() -> None:
+    """A null or a number among a record's aliases names no index, as drivine4j reads them, not 'None' or '5'."""
+    found = records.entries([item(name="chunks", aliases=[None, 5, "kept"])])  # type: ignore[list-item]
+    assert [it.name for it in found] == ["chunks", "kept"]
+
+
+def test_a_blank_named_records_default_name_is_its_own_before_anothers_alias_of_it() -> None:
+    """A record named only blanks still owns `<label>_<property>_vector`, though another's alias of it is first."""
+    found = records.entries(
+        [
+            {**item(name="other", aliases=["Chunk_embedding_vector"]), "table": "first"},
+            {**item(name=" "), "table": "own"},
+        ]
+    )
+    assert [(it.name, it.table) for it in found] == [("other", "first"), (None, "own")]
+
+
 @pytest.mark.parametrize("dimensions", [3, 3.0, "3", Decimal(3)])
 def test_reads_a_records_dimensions_as_a_whole_number_however_the_store_gives_it(dimensions: Any) -> None:
     (found,) = records.entries([item(dimensions=dimensions)])

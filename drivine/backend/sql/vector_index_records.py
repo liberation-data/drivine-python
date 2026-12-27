@@ -24,7 +24,7 @@ from typing import Any, cast
 
 from drivine.backend.oracle.oracle_schema_grammar import recorded_as
 from drivine.backend.postgres.postgres_statement import value_of
-from drivine.backend.sql.sql_catalog import CATALOG_KINDS, aliases_in
+from drivine.backend.sql.sql_catalog import ALIASES, CATALOG_KINDS
 from drivine.backend.sql.sql_graph import sql_text
 from drivine.backend.sqlite.sqlite_graph import JSON_ROWS, side_table
 from drivine.cypher.shared_compiler import SharedStore, VectorIndexEntry
@@ -128,8 +128,7 @@ def entries(rows: Iterable[Any]) -> tuple[VectorIndexEntry, ...]:
         if record is None or entry is None:
             logger.debug("A vector index record the compiler can't take is left out: %s", row)
             continue
-        aliases = [it for it in aliases_in(_document(record.get("details"))) if it.strip()]
-        records.append((entry, _named(record), aliases))
+        records.append((entry, _named(record), _aliases(record)))
     given: set[str] = set()
     found: list[VectorIndexEntry] = []
     for entry, name, aliases in records:
@@ -147,11 +146,24 @@ def entries(rows: Iterable[Any]) -> tuple[VectorIndexEntry, ...]:
 def _named(item: Mapping[str, Any]) -> str | None:
     """
     The record's own name, None where it names none or only blanks: the module refuses a name of only whitespace, which
-    would fail every vector search of the graph, so a blank name is read as none, as drivine4j reads it, and a blank
-    alias is left out (liberation-data/drivine-cypher-spec#991).
+    would fail every vector search of the graph, so a blank name is read as none, as drivine4j reads it
+    (liberation-data/drivine-cypher-spec#991).
     """
     name = item.get("name")
     return str(name) if name is not None and str(name).strip() else None
+
+
+def _aliases(item: Mapping[str, Any]) -> list[str]:
+    """
+    The record's aliases, but for one that isn't text or is only blanks: such a one names no index, as drivine4j reads
+    it, where the module would refuse a blank one for every search of the graph
+    (liberation-data/drivine-cypher-spec#991).
+    """
+    given: Any = _document(item.get("details"))
+    details: Mapping[str, Any] = cast(Mapping[str, Any], given) if isinstance(given, Mapping) else {}
+    held: Any = details.get(ALIASES)
+    listed = cast(list[Any], held) if isinstance(held, list) else []
+    return [it for it in listed if isinstance(it, str) and it.strip()]
 
 
 def _own_name(item: Mapping[str, Any]) -> str | None:

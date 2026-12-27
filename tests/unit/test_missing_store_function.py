@@ -97,6 +97,35 @@ def test_names_oracles_function_by_its_whole_name_not_a_shorter_one_it_holds(
     )
 
 
+def test_oracle_naming_a_function_of_casing_within_a_compiled_writes_block_says_to_ensure_the_graph():
+    # A compiled write is a PL/SQL block: ORA-06550 holds the ORA-06575 of the function it calls, as Drivine for
+    # TypeScript matches it (liberation-data/drivine#993).
+    message = "ORA-06550: line 1, column 9:\nORA-06575: Package or function G_UPPER_SHORT is in an invalid state"
+    failure = oracledb.DatabaseError(type("Detail", (), {"code": 6550, "message": message})())
+    failure.args = (message,)
+    missing = missing_store_function(failure, "g")
+    assert missing is not None
+    assert "its function g_upper_short, which toUpper() of a text calls" in str(missing)
+
+
+@pytest.mark.parametrize(
+    ("graph", "function", "called_by"),
+    [
+        ("g_lower", "g_lower_key_text", "toString() of a map"),
+        ("g_upper", "g_upper_lower", "toLower() of a text, or a lowercased copy"),
+        ("g_upper", "g_upper_upper_short", "toUpper() of a text"),
+    ],
+)
+def test_a_graph_whose_name_ends_with_a_functions_suffix_names_the_function_it_lacks(
+    graph: str, function: str, called_by: str
+):
+    missing = missing_store_function(
+        psycopg.errors.UndefinedFunction(f"function {function}(text) does not exist"), graph
+    )
+    assert missing is not None
+    assert f"its function {function}, which {called_by} calls," in str(missing)
+
+
 def test_oracle_invalid_identifier_naming_the_graphs_list_text_says_to_ensure_the_graph():
     failure = oracledb.DatabaseError(
         type("Detail", (), {"code": 904, "message": 'ORA-00904: "G_LIST_TEXT": invalid identifier'})()

@@ -337,8 +337,16 @@ class SqliteSession:
         file is refused a `CREATE … IF NOT EXISTS` even over a table that is there, so the store is looked for first
         (see SqliteGraph.ensure). A file an earlier Drivine made, whose ids could be reused, is refused with
         ReusedIdsError, and a graph whose store layout this version doesn't read with StoreLayoutError.
+
+        Then the store's open indexes are made where they aren't all there (see SqliteGraph.index). Where SQLite refuses
+        the write, on a connection that may only read, a file it may only read, or one another connection keeps locked,
+        the store is opened as it is, only slower to open, until a connection that may write makes them.
         """
         graph.ensure(self._first_value, self.query)
+        try:
+            graph.index(self._first_value)
+        except (apsw.ReadOnlyError, apsw.BusyError, apsw.LockedError) as refused:
+            logger.debug("The store's open indexes of graph '%s' are left unmade: %s", graph.name, refused)
 
     def _first_value(self, statement: str) -> Any:
         """The first value of the statement's first row; None where it gives none."""

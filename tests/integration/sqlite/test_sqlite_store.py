@@ -233,7 +233,7 @@ async def test_the_store_is_made_once_and_made_again_keeps_what_it_holds(path: s
     finally:
         await other.close()
     tables = await rows(pm, "SELECT name FROM sqlite_master WHERE type IN ('table', 'index') ORDER BY name")
-    # Store layout 2's count store and lock table among them (store.yaml).
+    # Store layout 2's count store and lock table among them, and the open indexes (store.yaml).
     assert [it["name"] for it in tables if not it["name"].startswith("sqlite_")] == [
         "drivine_count2",
         "drivine_count2_delta",
@@ -243,6 +243,8 @@ async def test_the_store_is_made_once_and_made_again_keeps_what_it_holds(path: s
         "drivine_edge_src",
         "drivine_lock2",
         "drivine_node",
+        "drivine_node_marker",
+        "drivine_node_store",
         "drivine_schema",
     ]
 
@@ -343,9 +345,16 @@ async def test_a_vector_and_a_full_text_index_are_recorded_and_found_and_a_chang
     assert (await gom.indexes.ensure(vector_index("Doc", "embedding", 2))).status == "ALREADY_MATCHING"
     drift = await gom.indexes.ensure(vector_index("Doc", "embedding", 3))
     assert drift.status == "DRIFT" and drift.found is not None and drift.found.dimensions == 2
-    # Nothing is made for either: SQLite has no vector index, and a full-text search reads every node.
+    # No index of SQLite's own is made for either: each is a side table (a vector index's packed embeddings, a
+    # full-text index's FTS5 table), so the indexes are the store's own.
     made = await rows(pm, "SELECT name FROM sqlite_master WHERE type = 'index' AND name NOT LIKE 'sqlite_%'")
-    assert sorted(it["name"] for it in made) == ["drivine_count2_dk", "drivine_edge_dst", "drivine_edge_src"]
+    assert sorted(it["name"] for it in made) == [
+        "drivine_count2_dk",
+        "drivine_edge_dst",
+        "drivine_edge_src",
+        "drivine_node_marker",
+        "drivine_node_store",
+    ]
 
 
 class Tagged(NodeFragment, labels=["Tagged"]):

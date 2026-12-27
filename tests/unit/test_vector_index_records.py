@@ -108,6 +108,31 @@ def test_a_record_is_its_index_by_its_name_and_by_each_alias() -> None:
     )
 
 
+def test_a_sqlite_records_side_table_is_read_for_its_name_and_each_alias_and_given_as_vector_tables(
+    requests: Requests,
+) -> None:
+    named = {**item(aliases=["chunk_cos"]), "table": "g_v2_Chunkembedding_1a2b3c"}
+    unnamed = {**item(name=None, properties=["other"]), "table": "g_v2_Chunkother_4d5e6f"}
+    found = records.entries([{"item": named}, {"item": unnamed}, {"item": {**item(name="bare"), "table": None}}])
+    assert [(it.name, it.table) for it in found] == [
+        ("Chunk_embedding_vector", "g_v2_Chunkembedding_1a2b3c"),
+        ("chunk_cos", "g_v2_Chunkembedding_1a2b3c"),
+        (None, "g_v2_Chunkother_4d5e6f"),
+        ("bare", None),
+    ]
+    compiled = compile_cypher(SEARCH, {}, "SQLITE", "g", vector_indexes=found)
+    # Keyed by the name the module finds each index by, an unnamed one's `<label>_<property>_vector`; none for an index
+    # whose record names no table, which is searched through each node's JSON.
+    assert requests.sent[-1]["graph"]["vectorTables"] == {
+        "Chunk_embedding_vector": "g_v2_Chunkembedding_1a2b3c",
+        "chunk_cos": "g_v2_Chunkembedding_1a2b3c",
+        "Chunk_other_vector": "g_v2_Chunkother_4d5e6f",
+    }
+    assert "g_v2_Chunkembedding_1a2b3c" in compiled.sql
+    compile_cypher(SEARCH, {}, "SQLITE", "g", vector_indexes=[CHUNK_COS])
+    assert "vectorTables" not in requests.sent[-1]["graph"]
+
+
 @pytest.mark.parametrize("dimensions", [3, 3.0, "3", Decimal(3)])
 def test_reads_a_records_dimensions_as_a_whole_number_however_the_store_gives_it(dimensions: Any) -> None:
     (found,) = records.entries([item(dimensions=dimensions)])

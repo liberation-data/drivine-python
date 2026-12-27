@@ -11,11 +11,8 @@ from drivine.backend.sql.fragments import FRAGMENT_ROOT_ROW as ROW
 from drivine.backend.sqlite.sqlite_graph import (
     JSON_ROWS,
     SqliteGraph,
-    column,
     has_labels,
-    json_type,
     node_document,
-    path,
 )
 from drivine.backend.sqlite.sqlite_views import SqliteViews
 from drivine.cypher.shared_compiler import VectorSearchPlan, full_text_search, vector_search
@@ -28,13 +25,14 @@ class SqliteSearch:
     """
     Vector and full-text search on SQLite, each as one statement returning `{value, score}` for each hit, best first,
     as the graph engines do: the candidates first, then the filters (threshold, `where`, a view's requirements), then
-    the trim. drivine4j's search: SQLite has no vector index, so a vector search measures every node it may find. A
-    full-text index is an FTS5 table of its label's nodes' words (liberation-data/drivine-cypher-spec#834), which a
-    search reads where the shared module plans it to, caught up first (see `matching`); one made by an earlier version
+    the trim. drivine4j's search. A vector index is a side table of its label's nodes' packed embeddings, and a
+    full-text index an FTS5 table of their words (liberation-data/drivine-cypher-spec#834), each of which a search reads
+    where the shared module plans it to, caught up first (see `nearest` and `matching`); one made by an earlier version
     is a record alone, and a search of it measures every node of the label.
 
-    A vector search scores each node of the label that holds an embedding of the vector's size, by the function Drivine
-    registers (see sqlite_functions), on Neo4j's scale: (1 + cos) / 2 for cosine, 1 / (1 + d²) for euclidean. A
+    A vector search's candidates are the shared module's (`vector_search`): each node of the root's labels that holds an
+    embedding of the vector's size, scored by the module's `drivine_similarity` (see sqlite_functions), on Neo4j's
+    scale: (1 + cos) / 2 for cosine, 1 / (1 + d²) for euclidean. A
     full-text search's candidates are the shared module's (`full_text_search`): the core of Lucene's syntax, each term
     counted as a whole word by `drivine_regexp_count` (see sqlite_patterns), as on Postgres and Oracle, its text lowered
     by `drivine_lower`, and scored by BM25 as Neo4j's index scores it, by `drivine_math`, then scaled by the best hit.
@@ -180,14 +178,3 @@ class SqliteSearch:
             ),
             {**bindings, **views.fragments.parameters},
         )
-
-
-def holds(alias: str, property: str, dimensions: int | None) -> str:
-    """
-    Whether the row `alias` holds an embedding under the property, of `dimensions` when given: a search by a vector
-    measures only those of its size, as an embedding of another size is no point in the same space.
-    """
-    array = f"{json_type(alias, property)} = 'array'"
-    if dimensions is None:
-        return array
-    return f"{array} AND json_array_length({column(alias, 'props')}, {path(property)}) = {dimensions}"

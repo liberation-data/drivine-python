@@ -26,7 +26,7 @@ from drivine.backend.oracle.oracle_schema_grammar import recorded_as
 from drivine.backend.postgres.postgres_statement import value_of
 from drivine.backend.sql.sql_catalog import CATALOG_KINDS, aliases_in
 from drivine.backend.sql.sql_graph import sql_text
-from drivine.backend.sqlite.sqlite_graph import JSON_ROWS
+from drivine.backend.sqlite.sqlite_graph import JSON_ROWS, side_table
 from drivine.cypher.shared_compiler import SharedStore, VectorIndexEntry
 
 logger = logging.getLogger("drivine.connection")
@@ -91,9 +91,8 @@ def records(store: SharedStore, graph: str) -> str:
     return (
         f"{JSON_ROWS}\n"
         "SELECT json_object('label', c.label, 'properties', json(c.properties), 'name', c.name, "
-        "'details', json(c.details), 'table', CASE WHEN c.object_name IS NOT NULL AND (SELECT COUNT(*) FROM "
-        "sqlite_master m WHERE m.type = 'table' AND m.name IN (c.object_name, c.object_name || '_q')) = 2 "
-        f'THEN c.object_name END) AS "item" FROM {catalog} c WHERE c.kind = {kind} ORDER BY c.label, c.properties'
+        f"'details', json(c.details), 'table', {side_table('c')}) AS \"item\" FROM {catalog} c WHERE c.kind = {kind} "
+        "ORDER BY c.label, c.properties"
     )
 
 

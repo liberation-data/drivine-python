@@ -30,7 +30,6 @@ JSON text, and SQLite has no JSON type for a column to say so. drivine4j's marke
 WRITE = "drivine_write"
 DELETE = "drivine_delete"
 LOWER_COPIES = "drivine_lower_copies"
-SIMILARITY = "drivine_similarity"
 REGEXP_COUNT = "drivine_regexp_count"
 LOWER = "drivine_lower"
 EQUAL = "drivine_equal"
@@ -207,6 +206,18 @@ def has_labels(alias: str, labels: Sequence[str]) -> str:
 def label_array(label: str) -> str:
     """The labels of a node that carries the label alone, as a literal of the JSON array they are stored as."""
     return sql_text(f"[{quoted(label)}]")
+
+
+def side_table(record: str) -> str:
+    """
+    The side table a vector index's catalog record `record` names (its `object_name`), where the table and its queue
+    (`<table>_q`) are both there, else null: an index made by an earlier version names none, and one whose table was
+    dropped by hand is searched as one, through each node's JSON (liberation-data/drivine-cypher-spec#834).
+    """
+    return (
+        f"CASE WHEN {record}.object_name IS NOT NULL AND (SELECT COUNT(*) FROM sqlite_master m WHERE m.type = 'table' "
+        f"AND m.name IN ({record}.object_name, {record}.object_name || '_q')) = 2 THEN {record}.object_name END"
+    )
 
 
 def json_value(alias: str, property: str) -> str:

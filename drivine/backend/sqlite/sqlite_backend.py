@@ -30,6 +30,7 @@ from drivine.backend.sqlite.sqlite_graph import (
     SqliteGraph,
     has_labels,
     node_document,
+    side_table,
     text,
     text_of,
 )
@@ -73,9 +74,9 @@ class SqliteBackend:
 
     A save, a patch and a relationship are the plan of steps Postgres carries out (see PostgresSaveBuilder and
     PostgresWrites), carried out by the function Drivine registers on each connection (see sqlite_functions). A delete
-    that counts selects what it deletes and hands it to another. A vector search measures every node it may find, as
-    SQLite has no vector index; a full-text search reads its index's FTS5 table where the shared module made one,
-    caught up first (see SqliteSearch.matching), and every node of the label where it didn't.
+    that counts selects what it deletes and hands it to another. A vector search reads its index's side table of packed
+    embeddings, and a full-text search its index's FTS5 table, where the shared module made one, caught up first (see
+    SqliteSearch.nearest and SqliteSearch.matching), and every node of the label where it didn't.
 
     The store is made by the connection provider, on its first connection (see GraphTables).
     """
@@ -260,9 +261,7 @@ class SqliteBackend:
         """
         statement = PostgresStatement(
             "SELECT CAST(c.details ->> '$.dimensions' AS INTEGER) AS \"dimensions\", "
-            "CASE WHEN c.object_name IS NOT NULL AND (SELECT COUNT(*) FROM sqlite_master m "
-            "WHERE m.type = 'table' AND m.name IN (c.object_name, c.object_name || '_q')) = 2 "
-            f'THEN c.object_name END AS "table" FROM {self.graph.catalog} c '
+            f'{side_table("c")} AS "table" FROM {self.graph.catalog} c '
             "WHERE c.kind = $kind AND c.label = $label AND c.properties = $properties",
             {"kind": "VECTOR_INDEX", "label": label, "properties": to_json([property])},
         )

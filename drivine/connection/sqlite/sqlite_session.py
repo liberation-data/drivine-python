@@ -49,10 +49,10 @@ DEFAULT_BUSY_TIMEOUT = 30_000
 """How long a connection waits for a locked file, in ms: long enough for any one save to finish."""
 
 SEARCH_SAVEPOINT = "drivine_fts_search"
-"""The savepoint a full-text search that reads its FTS5 table runs under in a caller's transaction (see searched)."""
+"""The savepoint a search that reads an index's table runs under in a caller's transaction (see searched)."""
 
 CATCH_UP_SAVEPOINT = "drivine_fts_catch_up"
-"""The savepoint a full-text index's catch-up runs under, so one turned away is undone (see SqliteSession.searched)."""
+"""The savepoint a search index's catch-up runs under, so one turned away is undone (see SqliteSession.searched)."""
 
 LOCK_WARNING_SECONDS = 5.0
 """How long a transaction may hold the file's write lock before its end is logged as a warning."""
@@ -191,8 +191,9 @@ class SqliteSession:
         without: Callable[[], tuple[str, Any]],
     ) -> list[dict[str, Any]]:
         """
-        The rows of a full-text search that reads its index's FTS5 table, the table caught up first, as the shared
-        module's plan asks (liberation-data/drivine-cypher-spec#834): `behind`, a read, says whether the node table's
+        The rows of a search that reads its index's table, a full-text index's FTS5 table or a vector index's side table
+        of packed embeddings, the table caught up first, as the shared module's plan asks
+        (liberation-data/drivine-cypher-spec#834): `behind`, a read, says whether the node table's
         triggers have queued a node the table doesn't hold yet, and only then is `catch_up` run, then the search. A
         statement that writes takes the file's write lock even where it writes nothing, so a catch-up run before every
         search would make each search wait on every writer.
@@ -200,20 +201,20 @@ class SqliteSession:
         All three read one snapshot of the file: they run in a transaction of the search's own, begun deferred before
         `behind` is read, or, within a caller's transaction, under a savepoint of the search's own. Run apart, `behind`
         and the search could read two states: a write that changes nothing a search reads, landing between them, has a
-        trigger take its node out of the FTS5 table and move the label's figures, and the search would miss a node
-        the write never changed. So a node written after `behind` read the file isn't found by this search, nor half
-        read; the next one finds it.
+        trigger take its node out of the index's table (and, of an FTS5 table, move the label's figures), and the search
+        would miss a node the write never changed. So a node written after `behind` read the file isn't found by this
+        search, nor half read; the next one finds it.
 
         The catch-up asks for the write lock without waiting for it (a busy timeout of 0 for the catch-up alone,
         restored after), under a savepoint of its own. Where it can't write, as the file is read-only to this connection
         (SQLITE_READONLY) or locked by another (SQLITE_BUSY, SQLITE_LOCKED), or another connection wrote after the
         snapshot began (SQLITE_BUSY_SNAPSHOT), the savepoint is rolled back and `without()`'s statement and values are
-        run in its place, in the same snapshot: the search planned with no FTS5 table, which reads no part of the index,
-        slower and never stale. A caller's transaction goes on as it was. Where SQLite itself ended the transaction as
-        the catch-up failed so, the search's own transaction is begun again and `without()` read in it: it reads the
-        node table alone, consistent in any one snapshot, a later one here; a caller's transaction that SQLite ended is
-        gone, and the failure is raised, so as not to hide that. Any other failure rolls the search's own transaction or
-        savepoint back, and is raised.
+        run in its place, in the same snapshot: a full-text search planned with no FTS5 table, which reads no part of
+        the index, or a vector search as it is, which reads each node queued since by its JSON; slower and never stale.
+        A caller's transaction goes on as it was. Where SQLite itself ended the transaction as the catch-up failed so,
+        the search's own transaction is begun again and `without()` read in it, consistent in any one snapshot, a later
+        one here; a caller's transaction that SQLite ended is gone, and the failure is raised, so as not to hide that.
+        Any other failure rolls the search's own transaction or savepoint back, and is raised.
         """
         own = not self.in_transaction
         if own:
@@ -259,7 +260,7 @@ class SqliteSession:
                     raise
                 # SQLite ended the search's own transaction: `without()` reads in a new one, which `searched` commits.
                 self.connection.execute("BEGIN DEFERRED").close()
-            logger.debug("A full-text index's catch-up couldn't write (%s); the search reads no FTS5 table.", error)
+            logger.debug("A search index's catch-up couldn't write (%s); the search runs without it.", error)
             replanned, values = without()
             return self.query(replanned, values)
         return self.query(statement, parameters)

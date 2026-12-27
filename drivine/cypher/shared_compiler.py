@@ -500,12 +500,8 @@ def full_text_search(
     statement = answer.get("sql") or answer.get("cypher")
     if not isinstance(statement, str):
         raise DrivineError(f"The full-text search on {store.lower()} gave no statement.")
-    behind = answer.get("behind")
-    catch_up: list[str] = answer.get("catchUp") or []
-    if (behind is None) != (not catch_up):
-        # One without the other can't be run as the module means: a search that reads a table it can't catch up.
-        raise DrivineError(f"The full-text search on {store.lower()} gave a catch-up without its check, or one alone.")
-    return SearchPlan(statement, decoded(answer.get("parameters") or {}), behind, tuple(catch_up))
+    behind, catch_up = _caught_up_by(answer, "full-text search", store)
+    return SearchPlan(statement, decoded(answer.get("parameters") or {}), behind, catch_up)
 
 
 def full_text_index_lookup(store: SharedStore, graph: str, label: str, properties: Sequence[str]) -> SearchPlan | None:
@@ -589,25 +585,16 @@ def vector_search(
         vector["partitionLabel"] = partition_label
     if index is not None and index.written():
         vector["index"] = index.written()
-    request = json.dumps(
-        {"store": store.lower(), "graph": {"name": graph}, "vector": vector}, ensure_ascii=False, separators=(",", ":")
-    )
-    answer: dict[str, Any] = json.loads(_compiler(lambda: search_not_installed(store))(request))
-    if "refusal" in answer:
-        raise DrivineError(answer["refusal"])
-    if "error" in answer:
-        raise DrivineError(f"The vector search can't be asked of the shared module: {answer['error']}")
+    request = _search_request(store, graph, {"vector": vector})
+    answer = _answered(store, request, "vector search")
     warnings: list[str] = answer.get("warnings") or []
     for warning in warnings:
         logger.debug(warning)
     statement, named = answer.get("sql"), answer.get("vector")
     if not isinstance(statement, str) or not isinstance(named, str):
         raise DrivineError(f"The vector search on {store.lower()} gave no statement.")
-    behind = answer.get("behind")
-    catch_up: list[str] = answer.get("catchUp") or []
-    if (behind is None) != (not catch_up):
-        raise DrivineError(f"The vector search on {store.lower()} gave a catch-up without its check, or one alone.")
-    return VectorSearchPlan(statement, decoded(answer.get("parameters") or {}), named, request, behind, tuple(catch_up))
+    behind, catch_up = _caught_up_by(answer, "vector search", store)
+    return VectorSearchPlan(statement, decoded(answer.get("parameters") or {}), named, request, behind, catch_up)
 
 
 def module_answer(request: Mapping[str, Any], store: str) -> dict[str, Any]:
@@ -680,17 +667,38 @@ def id_sql(store: str, helper: IdSqlHelper, alias: str, key: str, json_sql: str 
 
 def _search_answer(store: SearchStore, graph: str | None, asked: dict[str, Any]) -> dict[str, Any]:
     """The module's answer to a full-text request; its refusal, or its error, a DrivineError."""
-    request = json.dumps(
+    return _answered(store, _search_request(store, graph, asked), "full-text search")
+
+
+def _search_request(store: SearchStore, graph: str | None, asked: dict[str, Any]) -> str:
+    """A full-text or vector request of `store`, over the graph named `graph`, as the module's JSON entry reads it."""
+    return json.dumps(
         {"store": store.lower(), **({"graph": {"name": graph}} if graph is not None else {}), **asked},
         ensure_ascii=False,
         separators=(",", ":"),
     )
+
+
+def _answered(store: SearchStore, request: str, what: str) -> dict[str, Any]:
+    """The module's answer to a search's request; its refusal, or its error, a DrivineError."""
     answer: dict[str, Any] = json.loads(_compiler(lambda: search_not_installed(store))(request))
     if "refusal" in answer:
         raise DrivineError(answer["refusal"])
     if "error" in answer:
-        raise DrivineError(f"The full-text search can't be asked of the shared module: {answer['error']}")
+        raise DrivineError(f"The {what} can't be asked of the shared module: {answer['error']}")
     return answer
+
+
+def _caught_up_by(answer: Mapping[str, Any], what: str, store: SearchStore) -> tuple[str | None, tuple[str, ...]]:
+    """
+    A search plan's check and catch-up, where it gives them: one without the other can't be run as the module means, a
+    search that reads a table it can't catch up, and is a DrivineError.
+    """
+    behind = answer.get("behind")
+    catch_up: list[str] = answer.get("catchUp") or []
+    if (behind is None) != (not catch_up):
+        raise DrivineError(f"The {what} on {store.lower()} gave a catch-up without its check, or one alone.")
+    return behind, tuple(catch_up)
 
 
 def _graph(

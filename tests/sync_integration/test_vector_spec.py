@@ -147,8 +147,9 @@ class Runner:
         """
         Leaves the index's side table as the run's `side` says: as the graph's writes left it, every node in its queue
         and none in the table; caught up, by the catch-up the module plans before a search, its queue then empty; or
-        unnamed by the index's record, so that the catalog gives a search no table to read. The table itself is kept:
-        the node table's triggers write to it.
+        unnamed by the index's record, so that the catalog gives a search no table to read, as a record of form 2 has
+        none. The table itself is kept: the node table's triggers name it, so dropping it would fail each update and
+        delete of a node until an ensure makes it again (liberation-data/drivine-cypher-spec#986).
         """
         record = f"kind = 'VECTOR_INDEX' AND label = '{index.label}' AND properties = '[\"{index.property}\"]'"
         if self.store.side == "json":

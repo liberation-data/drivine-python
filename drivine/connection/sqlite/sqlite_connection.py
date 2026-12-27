@@ -36,8 +36,9 @@ class SqliteConnection(Connection):
     begins, so one writer works at a time. Rows are dicts of their columns, as on Postgres; a statement that opens with
     `/* drivine:json */` has its text values read as JSON. A Cypher statement is compiled to SQL over the graph's tables
     (see shared_compiler), and gives a row as a graph engine gives it: its one item, or a list of its items. A
-    full-text search that reads its index's FTS5 table catches the table up first, by `query`, its check, catch-up and
-    read in one snapshot (see SqliteSession.searched); `open_cursor` refuses one.
+    search that reads its index's table, a full-text index's FTS5 table or a vector index's side table, catches the
+    table up first, by `query`, its check, catch-up and read in one snapshot (see SqliteSession.searched); `open_cursor`
+    refuses a full-text one, and opens a vector one as it is, right without its catch-up.
 
     Each call on the file blocks, so it runs on the session's own thread and the event loop goes on meanwhile (see
     concurrency.blocking); the sync API runs it there too, as that thread has the stack SQLite's functions want (see
@@ -97,8 +98,10 @@ class SqliteConnection(Connection):
 
     async def open_cursor(self, spec: CursorSpecification[T]) -> SqliteCursor[T]:
         finalized = spec.finalized_copy("SQL")
-        if finalized.full_text_catch_up is not None:
-            # A cursor's statement isn't run by `searched`, so it would read the FTS5 table as stale as it is.
+        catch_up = finalized.full_text_catch_up
+        if catch_up is not None and catch_up.without is not None:
+            # A cursor's statement isn't run by `searched`, so it would read the FTS5 table as stale as it is. A vector
+            # search is opened as it is, as one whose catch-up can't write is run: it reads each queued node's JSON.
             raise DrivineError(
                 "A full-text search that reads its index's FTS5 table catches the table up before it runs, which a "
                 "cursor doesn't: run it as a query.",

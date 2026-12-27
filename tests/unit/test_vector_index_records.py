@@ -717,3 +717,32 @@ def test_an_unnamed_record_is_warned_of_by_its_default_name_and_one_left_out_for
     records.entries([item(name=None, similarity="DOT"), item(name="sized", dimensions=0, similarity="DOT")], graph)
     (warning,) = [it.getMessage() for it in caplog.records if it.levelno == logging.WARNING]
     assert "Chunk_embedding_vector" in warning and "sized" not in warning
+
+
+def test_an_alias_of_the_modules_whitespace_is_blank_and_one_of_another_code_point_is_a_name() -> None:
+    """
+    U+001C, U+001D, U+001F, U+00A0 and U+3000 are whitespace, as Kotlin's `Char.isWhitespace` has them; U+FEFF and
+    U+0085 aren't, though Python's `isspace` counts U+0085 (liberation-data/drivine-cypher-spec#996).
+    """
+    record = item(name="cell_vec")
+    record["details"] = (
+        '{"dimensions": 3, "similarity": "COSINE", '
+        '"aliases": ["\\u001F", "\\u001C\\u001D", "\\u00A0", "\\u3000", "\\uFEFF", "\\u0085", "x"]}'
+    )
+    assert [it.name for it in records.entries([record])] == ["cell_vec", "\ufeff", "\x85", "x"]
+
+
+def test_a_name_of_the_modules_whitespace_is_none_and_one_of_another_code_point_is_its_name() -> None:
+    blank = item(name="\x1f")
+    other = {**item(name="\ufeff"), "label": "Other"}
+    assert [(it.label, it.name) for it in records.entries([blank, other])] == [("Chunk", None), ("Other", "\ufeff")]
+
+
+@pytest.mark.parametrize(
+    ("dimensions", "expected"),
+    [("\\u001F3\\u001E", 3), ("\\u00A04\\u3000", 4), ("\\uFEFF3", None), ("\\u00853", None)],
+)
+def test_a_sizes_text_is_trimmed_of_the_modules_whitespace_only(dimensions: str, expected: int | None) -> None:
+    record = item()
+    record["details"] = f'{{"dimensions": "{dimensions}", "similarity": "COSINE"}}'
+    assert [it.dimensions for it in records.entries([record])] == ([] if expected is None else [expected])

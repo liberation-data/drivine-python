@@ -162,7 +162,26 @@ def _named(item: Mapping[str, Any]) -> str | None:
     (liberation-data/drivine-cypher-spec#991).
     """
     name = item.get("name")
-    return str(name) if name is not None and str(name).strip() else None
+    return str(name) if name is not None and _trim(str(name)) else None
+
+
+_WHITESPACE = (
+    "".join(
+        map(chr, [*range(0x09, 0x0E), *range(0x1C, 0x21), 0xA0, 0x1680, *range(0x2000, 0x200B), 0x2028, 0x2029, 0x202F])
+    )
+    + "\u205f\u3000"
+)
+"""
+The 28 code points that are whitespace in a blank name or alias and in a size's text trimmed, as Kotlin's
+`Char.isWhitespace` has them, which the module's check of a name uses (liberation-data/drivine-cypher-spec#996).
+Python's `strip` and `isspace` count U+0085 too, which the module doesn't: a name of it read as blank would leave the
+record answering to its default name, where drivine4j and Drivine for TypeScript give it its own.
+"""
+
+
+def _trim(text: str) -> str:
+    """`text` without the whitespace (`_WHITESPACE`) at either end, as Kotlin's `trim` gives it."""
+    return text.strip(_WHITESPACE)
 
 
 def _aliases(item: Mapping[str, Any]) -> list[str]:
@@ -175,7 +194,7 @@ def _aliases(item: Mapping[str, Any]) -> list[str]:
     details: Mapping[str, Any] = cast(Mapping[str, Any], given) if isinstance(given, Mapping) else {}
     held: Any = details.get(ALIASES)
     listed = cast(list[Any], held) if isinstance(held, list) else []
-    return [it for it in listed if isinstance(it, str) and it.strip()]
+    return [it for it in listed if isinstance(it, str) and _trim(it)]
 
 
 def _own_name(item: Mapping[str, Any]) -> str | None:
@@ -276,7 +295,7 @@ def _whole(value: Any) -> int | None:
     if isinstance(value, bool):
         return None
     if isinstance(value, str):
-        value = value.strip()
+        value = _trim(value)
         # Python's Decimal also reads `3_000` and the digits of other scripts, which drivine4j refuses.
         if not _NUMERIC.fullmatch(value):
             return None

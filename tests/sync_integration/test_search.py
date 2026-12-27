@@ -43,8 +43,11 @@ class Entity(NodeFragment, labels=["NearestTest", "Entity"]):
     id: Annotated[str, NodeId()]
 
 
-class Unindexed(NodeFragment, labels=["NearestTest", "Unindexed"]):
-    """A fragment whose vector index is never made, so a search of it measures every node of its label."""
+class Unindexed(NodeFragment, labels=["Unindexed"]):
+    """
+    A fragment whose vector index is never made, so a search of it measures every node of its label: its own label,
+    as the index of a fragment's first label answers a search of any fragment sharing it.
+    """
 
     id: Annotated[str, NodeId()]
     embedding: Annotated[list[float] | None, VectorIndex(dimensions=3)] = None
@@ -198,8 +201,10 @@ class TestLoadNearest:
         # answer meets one (liberation-data/drivine4j#1035).
         if gom.persistence_manager.type not in (DatabaseType.POSTGRES, DatabaseType.ORACLE, DatabaseType.SQLITE):
             pytest.skip("the graph engines' answer for an all-zero embedding is pinned apart")
+        if gom.persistence_manager.type is not DatabaseType.SQLITE:
+            assert gom._vector_table("Unindexed", "embedding", 3) is None  # pyright: ignore[reportPrivateUsage]
         gom.save_all([Unindexed(id="nowhere", embedding=[0, 0, 0]), Unindexed(id="north", embedding=[1, 0, 0])])
-        hits = gom.load_nearest(Unindexed, [1, 0, 0], top_k=2)
+        hits = gom.load_nearest(Unindexed, [1, 0, 0], top_k=5)
         assert [it.value.id for it in hits] == ["north"]
 
     def test_names_the_field_to_search(self, gom):

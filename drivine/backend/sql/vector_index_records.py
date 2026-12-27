@@ -19,7 +19,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import logging
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any, cast
 
 from drivine.backend.oracle.oracle_schema_grammar import recorded_as
@@ -110,8 +110,13 @@ def entries(rows: Iterable[Any]) -> tuple[VectorIndexEntry, ...]:
     none is given without a name, which the module finds as `<label>_<property>_vector`. A record the module can't take
     (not over one property, or without a whole number of dimensions or a similarity it knows) is left out, so the
     index is refused as one not made, rather than failing every search of the graph.
+
+    Each name is given once, with its own record's side table: a record's own name before another record's alias of
+    it, and otherwise the first record's. The module searches the first index of a name, and `vectorTables` is keyed by
+    name, so a name given twice could search one index's side table filtered by the other's label, leaving its nodes
+    out (liberation-data/drivine-python#677, drivine#980).
     """
-    found: list[VectorIndexEntry] = []
+    records: list[tuple[VectorIndexEntry, str | None, Sequence[str]]] = []
     for row in rows:
         item = _document(value_of(row))
         record = cast(Mapping[str, Any], item) if isinstance(item, Mapping) else None
@@ -120,13 +125,20 @@ def entries(rows: Iterable[Any]) -> tuple[VectorIndexEntry, ...]:
             logger.debug("A vector index record the compiler can't take is left out: %s", row)
             continue
         name = record.get("name")
-        aliases = aliases_in(_document(record.get("details")))
-        names = list(dict.fromkeys([*([str(name)] if name is not None else []), *aliases]))
-        if names:
-            found.extend(dataclasses.replace(entry, name=it) for it in names)
-        else:
-            found.append(entry)
-    return tuple(dict.fromkeys(found))
+        records.append((entry, str(name) if name is not None else None, aliases_in(_document(record.get("details")))))
+    owned = {name if name is not None else entry.effective_name() for entry, name, _ in records}
+    given: set[str] = set()
+    found: list[VectorIndexEntry] = []
+    for entry, name, aliases in records:
+        own = name if name is not None else entry.effective_name()
+        if own not in given:
+            given.add(own)
+            found.append(dataclasses.replace(entry, name=name))
+        for alias in aliases:
+            if alias not in owned and alias not in given:
+                given.add(alias)
+                found.append(dataclasses.replace(entry, name=alias))
+    return tuple(found)
 
 
 def _entry(item: Mapping[str, Any]) -> VectorIndexEntry | None:

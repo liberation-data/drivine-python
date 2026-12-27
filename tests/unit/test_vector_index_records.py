@@ -133,6 +133,52 @@ def test_a_sqlite_records_side_table_is_read_for_its_name_and_each_alias_and_giv
     assert "vectorTables" not in requests.sent[-1]["graph"]
 
 
+def test_gives_a_name_once_a_records_own_before_anothers_alias_with_that_records_side_table(
+    requests: Requests,
+) -> None:
+    """
+    A DDL name given to one index (`Place_e_vector`, on Chunk) that another index later takes as its own (on Place) is
+    the other's: the module searches the first index of a name, and `vectorTables` is keyed by name, so given twice it
+    could read Place's side table filtered by Chunk's label (liberation-data/drivine-python#677). Two aliases alike are
+    the first record's.
+    """
+
+    def record(label: str, name: str, aliases: list[str], table: str) -> dict[str, Any]:
+        return {"item": {**item(name=name, properties=["e"], aliases=aliases), "label": label, "table": table}}
+
+    found = records.entries(
+        [
+            record("Chunk", "Chunk_e_vector", ["Place_e_vector", "shared"], "g_v2_Chunke_1a2b3c"),
+            record("Place", "Place_e_vector", ["shared"], "g_v2_Placee_4d5e6f"),
+        ]
+    )
+    assert [(it.name, it.label, it.table) for it in found] == [
+        ("Chunk_e_vector", "Chunk", "g_v2_Chunke_1a2b3c"),
+        ("shared", "Chunk", "g_v2_Chunke_1a2b3c"),
+        ("Place_e_vector", "Place", "g_v2_Placee_4d5e6f"),
+    ]
+    compiled = compile_cypher(
+        "CALL db.index.vector.queryNodes('Place_e_vector', 2, [1.0, 0.0, 0.0]) YIELD node RETURN node",
+        {},
+        "SQLITE",
+        "g",
+        vector_indexes=found,
+    )
+    assert requests.sent[-1]["graph"]["vectorTables"]["Place_e_vector"] == "g_v2_Placee_4d5e6f"
+    assert "g_v2_Placee_4d5e6f" in compiled.sql
+    assert "g_v2_Chunke_1a2b3c" not in compiled.sql
+
+
+def test_an_unnamed_records_name_is_its_own_before_anothers_alias() -> None:
+    found = records.entries(
+        [
+            {"item": item(name="chunk_cos", aliases=["Chunk_other_vector"])},
+            {"item": item(name=None, properties=["other"])},
+        ]
+    )
+    assert [(it.name, it.property) for it in found] == [("chunk_cos", "embedding"), (None, "other")]
+
+
 @pytest.mark.parametrize("dimensions", [3, 3.0, "3", Decimal(3)])
 def test_reads_a_records_dimensions_as_a_whole_number_however_the_store_gives_it(dimensions: Any) -> None:
     (found,) = records.entries([item(dimensions=dimensions)])

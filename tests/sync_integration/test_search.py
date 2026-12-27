@@ -43,6 +43,13 @@ class Entity(NodeFragment, labels=["NearestTest", "Entity"]):
     id: Annotated[str, NodeId()]
 
 
+class Unindexed(NodeFragment, labels=["NearestTest", "Unindexed"]):
+    """A fragment whose vector index is never made, so a search of it measures every node of its label."""
+
+    id: Annotated[str, NodeId()]
+    embedding: Annotated[list[float] | None, VectorIndex(dimensions=3)] = None
+
+
 class PropositionView(GraphView):
     proposition: Annotated[Proposition, Root()]
     mentions: Annotated[list[Entity], Relationship("MENTIONS", required=True)]
@@ -174,6 +181,26 @@ class TestLoadNearest:
         loaded = gom.load(Proposition, "north")
         gom.save(loaded)
         assert (gom.load(Proposition, "north")).stamp == loaded.stamp
+
+    def test_leaves_out_an_embedding_of_all_zeros_whose_cosine_is_undefined(self, gom):
+        # Its cosine distance is NaN, which a store sorts above every number: measured, it came first
+        # (liberation-data/drivine4j#1035). The module's plan leaves it out on every SQL store; the graph engines'
+        # answer is pinned against Neo4j's apart.
+        if gom.persistence_manager.type not in (DatabaseType.POSTGRES, DatabaseType.ORACLE, DatabaseType.SQLITE):
+            pytest.skip("the graph engines' answer for an all-zero embedding is pinned apart")
+        gom.save(proposition("nowhere", [0, 0, 0]))
+        hits = gom.load_nearest(Proposition, [1, 0, 0], top_k=6)
+        assert "nowhere" not in [it.value.id for it in hits]
+        assert [it.value.id for it in hits][:2] == ["north", "north-east"]
+
+    def test_leaves_out_an_embedding_of_all_zeros_where_no_index_answers_the_search(self, gom):
+        # pgvector's HNSW index holds no zero vector under cosine, so on Postgres only a search the index doesn't
+        # answer meets one (liberation-data/drivine4j#1035).
+        if gom.persistence_manager.type not in (DatabaseType.POSTGRES, DatabaseType.ORACLE, DatabaseType.SQLITE):
+            pytest.skip("the graph engines' answer for an all-zero embedding is pinned apart")
+        gom.save_all([Unindexed(id="nowhere", embedding=[0, 0, 0]), Unindexed(id="north", embedding=[1, 0, 0])])
+        hits = gom.load_nearest(Unindexed, [1, 0, 0], top_k=2)
+        assert [it.value.id for it in hits] == ["north"]
 
     def test_names_the_field_to_search(self, gom):
         with pytest.raises(DrivineError, match="declares no VectorIndex field missing"):

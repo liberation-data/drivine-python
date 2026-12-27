@@ -324,7 +324,7 @@ def test_a_backend_without_casing_writes_a_views_own_fragments_with_the_flag_off
     monkeypatch.setattr(sys.modules[__name__], "CASED", ('"order"',))
     model = ModelRegistry().view(ActorStats)
     backend = OracleBackend(OracleGraph("g")).without_casing()
-    search = NearestSearch("Person", "embedding", "COSINE", 3)
+    search = NearestSearch("Person", "embedding", "COSINE", 3, dimensions=3)
     for statement in (backend.load_all_views(model), backend.load_view(model), backend.nearest(model, search)):
         assert statement.calls is None or not statement.calls.casing
     flags = casing_flags(compiler_casing)

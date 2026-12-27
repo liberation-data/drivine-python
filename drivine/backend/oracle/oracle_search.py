@@ -1,16 +1,17 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any
 
 from drivine.backend.graph_statement import GraphStatement
 from drivine.backend.matching_search import MatchingSearch, searched_labels
-from drivine.backend.nearest_search import NearestSearch
+from drivine.backend.nearest_search import NearestSearch, planned
 from drivine.backend.oracle.oracle_fragments import called, hinted
-from drivine.backend.oracle.oracle_graph import OracleGraph, has_labels, json_key, node_document
+from drivine.backend.oracle.oracle_graph import OracleGraph, has_labels, node_document
 from drivine.backend.oracle.oracle_views import OracleViews
 from drivine.backend.sql.fragments import FRAGMENT_ROOT_ROW, same_key
-from drivine.cypher.shared_compiler import full_text_search
+from drivine.cypher.shared_compiler import VectorIndexFound, full_text_search
 from drivine.model.graph_view_model import GraphViewModel
 from drivine.model.target_model import TargetModel
 
@@ -39,32 +40,19 @@ class OracleSearch:
         self.casing_stored = casing_stored
 
     def nearest(self, target: TargetModel, search: NearestSearch) -> GraphStatement:
-        metric = "COSINE" if search.similarity == "COSINE" else "EUCLIDEAN_SQUARED"
-
-        def score(distance: str) -> str:
-            return f"(2 - {distance}) / 2" if search.similarity == "COSINE" else f"1 / (1 + {distance})"
-
-        if search.table:
-            # Through the index: its nearest, approximately, then tested for the root's labels as any hit is.
-            distance = f"VECTOR_DISTANCE(v.embedding, TO_VECTOR($_vector), {metric})"
-            candidates = (
-                f"SELECT k.nid, {score('k.distance')} AS score FROM (SELECT v.nid, {distance} AS distance FROM "
-                f"{search.table} v ORDER BY distance FETCH APPROX FIRST {search.k} ROWS ONLY) k"
-            )
-            return self._scored(target, candidates, search.where, search.threshold, search.limit, search.depth)
-        # Every node of the label that holds an embedding of the vector's size (ORA-51808 for any other), so a node of
-        # another size is left out, as the other stores leave it out.
-        k = json_key(search.property)
-        value = f"TO_VECTOR(JSON_SERIALIZE(JSON_QUERY(c.props, '${k}')))"
-        distance = f"VECTOR_DISTANCE({value}, TO_VECTOR($_vector), {metric})"
-        held = [has_labels("c", [search.label]), f"JSON_EXISTS(c.props, '${k}')"]
-        if search.dimensions is not None:
-            held.append(f"VECTOR_DIMENSION_COUNT({value}) = {search.dimensions}")
-        candidates = (
-            f"SELECT c.nid, {score(distance)} AS score FROM {self.graph.nodes} c WHERE {' AND '.join(held)} "
-            f"ORDER BY {distance} FETCH FIRST {search.k} ROWS ONLY"
+        """
+        The search, as the shared module plans it (its `vector` request; drivine4j asks it on SQLite alone): its
+        candidates, each a node row and its score, nearest first, filtered and trimmed here. Where the catalog records
+        an index made for embeddings of the vector's size (`search.table`), the module reads the index's table, which it
+        names as it made it, approximately; any other searches every node of the label holding an embedding of the
+        vector's size, so a node of another size is left out (ORA-51808), as the other stores leave it out.
+        """
+        made = VectorIndexFound(dimensions=search.dimensions) if search.table is not None else None
+        plan = planned("ORACLE", self.graph.name, target, replace(search, index=made))
+        statement = self._scored(
+            target, plan.statement, search.where, search.threshold, search.limit, search.depth, plan.parameters
         )
-        return self._scored(target, candidates, search.where, search.threshold, search.limit, search.depth)
+        return replace(statement, vector_parameter=plan.vector)
 
     def matching(self, target: TargetModel, search: MatchingSearch) -> GraphStatement:
         ranked = full_text_search(

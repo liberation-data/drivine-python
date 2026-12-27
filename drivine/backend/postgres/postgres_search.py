@@ -1,15 +1,16 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from typing import Any
 
 from drivine.backend.graph_statement import GraphStatement
 from drivine.backend.matching_search import MatchingSearch, searched_labels
-from drivine.backend.nearest_search import NearestSearch
+from drivine.backend.nearest_search import NearestSearch, planned
 from drivine.backend.postgres.postgres_graph import PostgresGraph, has_labels, json_value, node_document, text_of
 from drivine.backend.postgres.postgres_views import PostgresViews
 from drivine.backend.sql.fragments import FRAGMENT_ROOT_ROW as ROW
-from drivine.cypher.shared_compiler import full_text_search
+from drivine.cypher.shared_compiler import VectorIndexFound, full_text_search
 from drivine.model.graph_view_model import GraphViewModel
 from drivine.model.target_model import TargetModel
 
@@ -35,30 +36,19 @@ class PostgresSearch:
         self.graph = graph
 
     def nearest(self, target: TargetModel, search: NearestSearch) -> GraphStatement:
-        operator = "<=>" if search.similarity == "COSINE" else "<->"
-
-        def score(distance: str) -> str:
-            if search.similarity == "COSINE":
-                return f"(2 - ({distance})) / 2"
-            return f"1 / (1 + ({distance}) * ({distance}))"
-
-        indexed = int(search.table) if search.table is not None else None
-        if indexed is not None and indexed == search.dimensions:
-            # Through the index: the embedding read as the index reads it, among the nodes it holds.
-            distance = f"{embedding('s', search.property, indexed)} {operator} {_vector(indexed)}"
-            candidates = (
-                f"SELECT k.nid, {score('k.distance')} AS score FROM (SELECT s.nid, {distance} AS distance "
-                f"FROM {self.graph.nodes} s WHERE {has_labels('s', [search.label])} AND "
-                f"{holds('s', search.property, indexed)} ORDER BY distance LIMIT {search.k}) k"
-            )
-            return self._scored(target, candidates, search.where, search.threshold, search.limit, search.depth)
-        distance = f"{embedding('c', search.property)} {operator} {_vector()}"
-        candidates = (
-            f"SELECT c.nid, {score(distance)} AS score FROM {self.graph.nodes} c WHERE "
-            f"{has_labels('c', [search.label])} AND {holds('c', search.property, search.dimensions)} "
-            f"ORDER BY score DESC, c.nid LIMIT {search.k}"
+        """
+        The search, as the shared module plans it (its `vector` request; drivine4j asks it on SQLite alone): its
+        candidates, each a node row and its score, nearest first, filtered and trimmed here. Where a vector index was
+        made (`search.table`, the size of the embeddings it holds), the module reads the embeddings as the index does,
+        so a search of a vector of that size is answered by it; any other searches every node of the label holding an
+        embedding of the vector's size, which pgvector measures alone.
+        """
+        made = VectorIndexFound(dimensions=int(search.table)) if search.table is not None else None
+        plan = planned("POSTGRES", self.graph.name, target, replace(search, index=made))
+        statement = self._scored(
+            target, plan.statement, search.where, search.threshold, search.limit, search.depth, plan.parameters
         )
-        return self._scored(target, candidates, search.where, search.threshold, search.limit, search.depth)
+        return replace(statement, vector_parameter=plan.vector)
 
     def matching(self, target: TargetModel, search: MatchingSearch) -> GraphStatement:
         ranked = full_text_search(
@@ -137,8 +127,3 @@ def searched_text(alias: str, properties: Sequence[str]) -> str:
 def joined_text(alias: str, properties: Sequence[str]) -> str:
     """`searched_text` before it is lowered: what a full-text search measures a text's length by (drivine4j#604)."""
     return " || ' ' || ".join(f"COALESCE({text_of(alias, it)}, '')" for it in properties)
-
-
-def _vector(dimensions: int | None = None) -> str:
-    """The vector bound as `$_vector`, a list of numbers, as pgvector's: of `dimensions` where given."""
-    return f"CAST(CAST($_vector AS float8[]) AS vector{f'({dimensions})' if dimensions else ''})"

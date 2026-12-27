@@ -31,7 +31,7 @@ def inline_lowering(value: str) -> str:
 @pytest.fixture
 def module_casing(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
     """
-    The module's answers of drivine-cypher-spec#953, which the compiler this branch pins (0.70.0) doesn't give yet:
+    The module's answers of drivine-cypher-spec#953, faked so a test drives either answer without the real module's:
     `storeStatements`' probe of `casingStored`, and its `lowering`, a call of `<graph>_lower` with `casingStored`, else
     the lowering written out (here `OracleCasing.lower(value)`), as a statement with `into`. Every other request is the
     module's own. Gives each `lowering` asked, as the request had it.

@@ -249,6 +249,10 @@ def _whole_scores(*steps: int) -> Hold:
     return Hold(912, ("postgres",), steps, "drivine-cypher-spec", whole_floats=True)
 
 
+_REUSED_IDS = "Neo4j may reuse a deleted node's or relationship's id, so its ids needn't rise in CREATE order"
+"""Why a step of an order by identity may pass on Neo4j as well as fail (drivine-cypher-spec#983)."""
+
+
 HELD: dict[str, dict[str, list[Hold]]] = {
     "queries.yaml": {
         # The native SQLite extension refuses a backreference, which the JVM's regular expressions answer.
@@ -262,6 +266,18 @@ HELD: dict[str, dict[str, list[Hold]]] = {
         # Oracle's server sometimes ends the session mid-statement here (ORA-03113, DPY-4011), and passes it in most
         # runs, so it is skipped on Oracle, as drivine4j skips it (liberation-data/drivine4j#838, #839).
         "collect skips nulls": [Hold(838, ("oracle",), repository="drivine4j", skip=True)],
+    },
+    "writes.yaml": {
+        # Each step's answer holds only where Neo4j gives its nodes and relationships ids rising in the order a CREATE
+        # makes them, which it needn't: it reuses the ids of those deleted, as the runner deletes the graph before each
+        # statement. Run on Neo4j, a failure taken as its answer, and a pass not failing (drivine-cypher-spec#983); the
+        # SQL stores run every step. The steps that compare the ids themselves are run as they are.
+        "Nodes ordered by their identity": [
+            Hold(983, ("neo4j",), (2, 3, *_steps(7, 14)), "drivine-cypher-spec", may_pass=_REUSED_IDS),
+        ],
+        "Relationships ordered by their identity": [
+            Hold(983, ("neo4j",), (2, 3, 4), "drivine-cypher-spec", may_pass=_REUSED_IDS),
+        ],
     },
     # The SQL stores' compiler reads no SEARCH yet, and refuses vector.similarity.cosine() and
     # vector.similarity.euclidean() as functions it doesn't compile: each step of them that gives rows is held there,

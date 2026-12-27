@@ -113,14 +113,15 @@ def made(rows: Iterable[Any]) -> bool:
     return bool(counted) and int(counted[0] or 0) > 0
 
 
-def entries(rows: Iterable[Any]) -> tuple[VectorIndexEntry, ...]:
+def entries(rows: Iterable[Any], graph: str = "") -> tuple[VectorIndexEntry, ...]:
     """
     The vector indexes the rows of `records` give, as the module's request names them: one for the record's name and
     one for each of its aliases, the names Neo4j's schema DDL gave the index where the schema API names it otherwise
     (see SchemaCommands), as on Neo4j a statement searches the index by the name its DDL gave it. A record that names
     none is given without a name, which the module finds as `<label>_<property>_vector`. A record the module can't take
     (not over one property, or without a whole number of dimensions or a similarity it knows) is left out, so the
-    index is refused as one not made, rather than failing every search of the graph.
+    index is refused as one not made, rather than failing every search of the graph; one left out for its similarity
+    is warned of, once for each graph, index and similarity.
 
     Each name is given once, with its own record's side table: a record's own name before another record's alias of
     it, and otherwise the first record's. The module searches the first index of a name, and `vectorTables` is keyed by
@@ -135,7 +136,7 @@ def entries(rows: Iterable[Any]) -> tuple[VectorIndexEntry, ...]:
         record = cast(Mapping[str, Any], item) if isinstance(item, Mapping) else None
         if record is not None and (own := _own_name(record)) is not None:
             owned.add(own)
-        entry = _entry(record) if record is not None else None
+        entry = _entry(record, graph) if record is not None else None
         if record is None or entry is None:
             logger.debug("A vector index record the compiler can't take is left out: %s", row)
             continue
@@ -187,12 +188,13 @@ def _own_name(item: Mapping[str, Any]) -> str | None:
         return name
     properties: Any = _document(item.get("properties"))
     label = item.get("label")
-    if isinstance(label, str) and isinstance(properties, list) and len(cast(list[Any], properties)) == 1:
-        return f"{label}_{cast(list[Any], properties)[0]}_vector"
+    listed = cast(list[Any], properties) if isinstance(properties, list) else []
+    if isinstance(label, str) and len(listed) == 1 and isinstance(listed[0], str):
+        return f"{label}_{listed[0]}_vector"
     return None
 
 
-def _entry(item: Mapping[str, Any]) -> VectorIndexEntry | None:
+def _entry(item: Mapping[str, Any], graph: str) -> VectorIndexEntry | None:
     """The record's index, unnamed: None where the module couldn't take it."""
     properties: Any = _document(item.get("properties"))
     given: Any = _document(item.get("details"))
@@ -205,12 +207,32 @@ def _entry(item: Mapping[str, Any]) -> VectorIndexEntry | None:
     listed = cast(list[Any], properties)
     if len(listed) != 1 or not isinstance(listed[0], str) or dimensions is None or dimensions < 1:
         return None
-    if similarity is not None:
-        table = item.get("table")
-        return VectorIndexEntry(
-            label, listed[0], dimensions, similarity, table=table if isinstance(table, str) else None
+    if similarity is None:
+        _warn(graph, _own_name(item), details.get("similarity"))
+        return None
+    table = item.get("table")
+    return VectorIndexEntry(label, listed[0], dimensions, similarity, table=table if isinstance(table, str) else None)
+
+
+_warned: set[tuple[str, str | None, str]] = set()
+"""Each graph, index and similarity said once to be a measure Drivine doesn't know."""
+
+
+def _warn(graph: str, index: str | None, unknown: Any) -> None:
+    """
+    Says why an index is refused as not made: its record names a measure Drivine doesn't know, such as `cosine` in
+    lower case. Once for each graph, index and similarity, as the records are read again for every search.
+    """
+    key = (graph, index, repr(unknown))
+    if key not in _warned:
+        _warned.add(key)
+        logger.warning(
+            "The vector index %s of graph '%s' measures by %r, which isn't a similarity Drivine knows, so it isn't "
+            "searched.",
+            index,
+            graph,
+            unknown,
         )
-    return None
 
 
 def _document(value: Any) -> Any:

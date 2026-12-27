@@ -221,6 +221,21 @@ async def test_an_index_whose_record_gives_a_size_no_whole_number_is_refused_tho
         await graph.search("'Chunk_embedding_vector'")
 
 
+async def test_searches_an_index_whose_record_names_no_similarity_by_cosine(graph: Graph):
+    """A record written by hand, or by a tool that leaves the default out, measures by cosine, as Neo4j does."""
+    await graph.gom.indexes.ensure(vector_index("Chunk", "embedding", 3))
+    await graph.cypher(CHUNKS)
+    catalog = f"{graph.name}_schema"
+    if graph.pm.type is DatabaseType.POSTGRES:
+        change = f"UPDATE {catalog} SET details = details - 'similarity'"
+    elif graph.pm.type is DatabaseType.ORACLE:
+        change = f"UPDATE {catalog} SET details = JSON_TRANSFORM(details, REMOVE '$.similarity')"
+    else:
+        change = f"UPDATE {catalog} SET details = json_remove(details, '$.similarity')"
+    await graph.pm.execute(QuerySpecification[Any](f"{change} WHERE kind = 'VECTOR_INDEX'"))
+    assert_scored([("a", 1.0), ("c", 0.8)], await graph.search("'Chunk_embedding_vector'"))
+
+
 @pytest.mark.parametrize("column", ["properties", "details"])
 async def test_searches_past_a_record_whose_json_is_no_json(graph: Graph, column: str):
     """A record SQLite holds as other than JSON is left out, rather than failing every vector search of the graph."""

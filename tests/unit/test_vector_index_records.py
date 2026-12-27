@@ -6,6 +6,8 @@ every other request leaves out. No database is needed: the catalog's rows are gi
 """
 
 import json
+import logging
+import uuid
 from decimal import Decimal
 from typing import Any
 
@@ -685,3 +687,23 @@ def test_reads_oracles_records_as_its_result_mapper_gives_their_columns() -> Non
         VectorIndexEntry("Chunk", "embedding", 3, "COSINE", "Chunk_embedding_vector"),
         VectorIndexEntry("Chunk", "embedding", 3, "COSINE", "chunk_cos"),
     )
+
+
+def test_a_similarity_drivine_doesnt_know_is_warned_of_once_for_each_graph_index_and_similarity(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    graph = f"warned_{uuid.uuid4().hex[:8]}"
+    for _ in range(3):
+        records.entries([item(name="dot_vec", similarity="cosine"), item()], graph)
+    (warning,) = [it.getMessage() for it in caplog.records if it.levelno == logging.WARNING]
+    assert "dot_vec" in warning and "'cosine'" in warning and f"'{graph}'" in warning
+    records.entries([item(name="dot_vec", similarity="DOT")], graph)
+    assert len([it for it in caplog.records if it.levelno == logging.WARNING]) == 2
+
+
+@pytest.mark.parametrize("property", [1, None])
+def test_an_unnamed_record_over_no_text_property_holds_no_name(property: Any) -> None:
+    """As drivine4j reads it: there is no `<label>_<property>_vector` to hold, so another's alias of that is given."""
+    alias = f"Chunk_{property}_vector"
+    found = records.entries([item(name=None, properties=[property]), item(aliases=[alias])])
+    assert [it.name for it in found] == ["Chunk_embedding_vector", alias]

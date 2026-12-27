@@ -64,7 +64,7 @@ class SqliteGraph(SqlGraph):
 
     There is no index over the labels: SQLite has none that answers whether a JSON array holds a value. A label is
     tested on the text of the array (see has_label), which a partial index of the schema grammar answers for the nodes
-    of a label.
+    of a label, as two of the store's own answer for the store stamp's and the schema marker's labels (see `index`).
 
     Every statement of `ddl` is safe to run again, so the store is made by running them all where it is not all there,
     on a provider's first connection: SQLite opens a transaction for a schema statement as for any other, and two

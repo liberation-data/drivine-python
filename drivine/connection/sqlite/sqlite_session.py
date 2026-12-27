@@ -339,13 +339,16 @@ class SqliteSession:
         ReusedIdsError, and a graph whose store layout this version doesn't read with StoreLayoutError.
 
         Then the store's open indexes are made where they aren't all there (see SqliteGraph.index). Where SQLite refuses
-        the write, on a connection that may only read, a file it may only read, or one another connection keeps locked,
-        the store is opened as it is, only slower to open, until a connection that may write makes them.
+        the write, on a connection that may only read, a file it may only read, or one another connection keeps locked
+        for longer than `busy_timeout`, the store is opened as it is, only slower to open, until a connection that may
+        write makes them.
         """
         graph.ensure(self._first_value, self.query)
         try:
             graph.index(self._first_value)
-        except (apsw.ReadOnlyError, apsw.BusyError, apsw.LockedError) as refused:
+        except apsw.Error as refused:
+            if not (isinstance(refused, apsw.ReadOnlyError) or locked(refused)):
+                raise
             logger.debug("The store's open indexes of graph '%s' are left unmade: %s", graph.name, refused)
 
     def _first_value(self, statement: str) -> Any:

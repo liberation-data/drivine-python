@@ -9,9 +9,12 @@ connection keeps locked, only without them, until a connection that may write ma
 
 from __future__ import annotations
 
+import os
 import re
+import stat
 
 import apsw
+import pytest
 
 from drivine.backend.sqlite.sqlite_graph import SqliteGraph
 from drivine.backend.store_statements import store_statements
@@ -85,6 +88,44 @@ def test_a_store_made_before_them_opens_on_a_connection_that_may_only_read_and_a
     assert indexes(path) == []
     opened(path)
     assert indexes(path) == ["drivine_node_marker", "drivine_node_store"]
+
+
+def writable(path: str) -> None:
+    """Lets the file be written again, and its log and the log's index, which SQLite made read-only as the file was."""
+    for it in (path, f"{path}-wal", f"{path}-shm"):
+        if os.path.exists(it):
+            os.chmod(it, stat.S_IRUSR | stat.S_IWUSR)
+
+
+@pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0, reason="root writes a file whatever its mode")
+def test_a_store_made_before_them_opens_from_a_file_the_os_lets_it_only_read_and_a_writer_makes_them(path: str):
+    opened(path)
+    made_before_them(path)
+    os.chmod(path, stat.S_IRUSR)
+    try:
+        # SQLite opens the file read-only, and refuses the indexes with SQLITE_READONLY: the store opens without them.
+        opened(path)
+        assert indexes(path) == []
+    finally:
+        writable(path)
+    opened(path)
+    assert indexes(path) == ["drivine_node_marker", "drivine_node_store"]
+
+
+def test_a_failure_making_them_that_is_no_refusal_of_the_write_is_raised(path: str, monkeypatch: pytest.MonkeyPatch):
+    opened(path)
+    made_before_them(path)
+
+    def failing(_graph: SqliteGraph, _run: object) -> None:
+        raise apsw.CorruptError("database disk image is malformed")
+
+    monkeypatch.setattr(SqliteGraph, "index", failing)
+    session = SqliteSession(path)
+    try:
+        with pytest.raises(apsw.CorruptError):
+            session.ensure(SqliteGraph())
+    finally:
+        session.close()
 
 
 def test_a_store_made_before_them_opens_while_another_connection_keeps_the_file_locked(path: str):

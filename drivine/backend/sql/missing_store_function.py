@@ -61,9 +61,13 @@ def missing_store_function(failure: BaseException, graph: str) -> DrivineError |
     """
 
     def missing(it: BaseException) -> tuple[str, str, str] | None:
-        text = str(it).lower()
-        if getattr(it, "sqlstate", None) != _POSTGRES_UNDEFINED_FUNCTION and not _ORACLE_NO_FUNCTION.search(str(it)):
+        text = str(it)
+        if getattr(it, "sqlstate", None) == _POSTGRES_UNDEFINED_FUNCTION:
+            # The primary message alone: psycopg's goes on to quote the statement's line, the calls on it included.
+            text = text.partition("\n")[0]
+        elif not _ORACLE_NO_FUNCTION.search(text):
             return None
+        text = text.lower()
         return next((entry for entry in _STORE_FUNCTIONS if f"{graph}{entry[0]}".lower() in text), None)
 
     seen: BaseException | None = failure

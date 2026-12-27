@@ -242,3 +242,21 @@ async def test_a_postgres_connection_says_to_ensure_the_graph_where_a_compiled_s
     )
     with pytest.raises(psycopg.errors.UndefinedFunction):
         await run(Statement(f"SELECT {DEFAULT_GRAPH}_list_text('[]')", "SQL"))
+
+
+@pytest.mark.parametrize(
+    "primary",
+    # Another function that is missing, and an operator that is, which Postgres says as 42883 too.
+    ["function other(text) does not exist", "operator does not exist: text + integer"],
+)
+def test_a_functions_name_only_in_postgres_excerpt_of_the_statement_is_not_the_one_missing(primary: str):
+    # psycopg's message holds the statement's failing line after the primary message, calls of functions there included.
+    message = f"{primary}\nLINE 1: SELECT g_lower(a), other(b) FROM t\n                      ^\nHINT:  No function."
+    assert missing_store_function(psycopg.errors.UndefinedFunction(message), "g") is None
+
+
+def test_the_missing_function_is_named_not_one_postgres_excerpt_of_the_statement_also_calls():
+    message = "function g_lower(text) does not exist\nLINE 1: SELECT g_to_float(a), g_lower(b) FROM t"
+    missing = missing_store_function(psycopg.errors.UndefinedFunction(message), "g")
+    assert missing is not None
+    assert "its function g_lower, " in str(missing)

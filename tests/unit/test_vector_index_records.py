@@ -15,6 +15,7 @@ from drivine import DrivineError, QuerySpecification, cypher_statement
 from drivine.backend.sql import vector_index_records as records
 from drivine.connection import vector_index_catalog
 from drivine.connection.oracle.oracle_connection import OracleConnection
+from drivine.connection.oracle.oracle_result_mapper import OracleResultMapper
 from drivine.connection.postgres.postgres_connection import PostgresConnection
 from drivine.connection.sqlite import sqlite_connection
 from drivine.cypher import shared_compiler
@@ -662,3 +663,25 @@ def test_a_records_properties_and_details_are_read_as_drivine4j_reads_them(
             VectorIndexEntry("X", "embedding", dimensions, similarity, name)  # pyright: ignore[reportArgumentType]
             for name in ["x_vec", *aliases]
         ]
+
+
+def test_reads_oracles_records_as_its_result_mapper_gives_their_columns() -> None:
+    """
+    Oracle's records are rows of four columns, named as `records` quotes them, each as python-oracledb gives it: the
+    properties' text (a VARCHAR2), and the details' JSON text (a CLOB fetched as text), read exactly.
+    """
+    statement = records.records("ORACLE", "g")
+    columns = ["label", "properties", "name", "details"]
+    assert all(f'AS "{it}"' in statement for it in columns)
+    rows = OracleResultMapper().map_query_results(
+        [
+            ("Chunk", '["embedding"]', "Chunk_embedding_vector", '{"dimensions": 3, "aliases": ["chunk_cos"]}'),
+            ("Chunk", '["other"]', "other", '{"dimensions": 3.0000000000000000001, "similarity": "COSINE"}'),
+        ],
+        columns,
+        QuerySpecification[Any]("SELECT 1"),
+    )
+    assert records.entries(rows) == (
+        VectorIndexEntry("Chunk", "embedding", 3, "COSINE", "Chunk_embedding_vector"),
+        VectorIndexEntry("Chunk", "embedding", 3, "COSINE", "chunk_cos"),
+    )

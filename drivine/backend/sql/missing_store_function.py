@@ -32,6 +32,16 @@ _STORE_FUNCTIONS: tuple[tuple[str, str, str], ...] = (
     ("_list_text", "toString() of a list", "drivine:17"),
     # toFloat() of a text that isn't a plain decimal, on Postgres (drivine-cypher-spec#633).
     ("_to_float", "toFloat() of a text", "drivine:18"),
+    # toString() of a map, which writes each key by it, on Oracle where temporal arithmetic's flag is set and on
+    # Postgres (drivine-cypher-spec#966).
+    ("_key_text", "toString() of a map", "drivine:23"),
+    # The functions of casing (drivine-cypher-spec#919, #953): toLower() and toUpper() on Oracle where casingStored is
+    # set, and a case-insensitive copy's lowering on Postgres and Oracle. A name that holds another is listed before it,
+    # as the first suffix the failure's message holds is the one named.
+    ("_lower_short", "toLower() of a text, or a lowercased copy", "drivine:23"),
+    ("_upper_short", "toUpper() of a text", "drivine:23"),
+    ("_lower", "toLower() of a text, or a lowercased copy", "drivine:23"),
+    ("_upper", "toUpper() of a text", "drivine:23"),
 )
 """
 The graph's functions compiled SQL calls that a store made by an earlier version may lack, by the suffix of their name:
@@ -42,16 +52,22 @@ what calls each, and the store layout it came with. A Postgres graph gains each 
 def missing_store_function(failure: BaseException, graph: str) -> DrivineError | None:
     """
     What to raise for `failure` where it says one of the graph `graph`'s functions a store made by an earlier version
-    lacks is missing (see _STORE_FUNCTIONS): `<graph>_list_text`, which `toString()` of a list calls, or
-    `<graph>_to_float`, which `toFloat()` of a text calls on Postgres. On Postgres an undefined function (42883), and on
-    Oracle an identifier there is none of or a function not valid (ORA-00904, ORA-06575), naming it. None for any other
-    failure, which is raised as it is.
+    lacks is missing (see _STORE_FUNCTIONS): `<graph>_list_text`, which `toString()` of a list calls,
+    `<graph>_to_float`, which `toFloat()` of a text calls on Postgres, or one of the store layout drivine:23's:
+    `<graph>_key_text`, which `toString()` of a map calls, or a function of casing, `<graph>_lower`, `_lower_short`,
+    `_upper` or `_upper_short`. On Postgres an undefined function (42883), and on Oracle an identifier there is none of
+    or a function not valid (ORA-00904, ORA-06575, within an ORA-06550 where a PL/SQL block calls it), naming it. None
+    for any other failure, which is raised as it is.
     """
 
     def missing(it: BaseException) -> tuple[str, str, str] | None:
-        text = str(it).lower()
-        if getattr(it, "sqlstate", None) != _POSTGRES_UNDEFINED_FUNCTION and not _ORACLE_NO_FUNCTION.search(str(it)):
+        text = str(it)
+        if getattr(it, "sqlstate", None) == _POSTGRES_UNDEFINED_FUNCTION:
+            # The primary message alone: psycopg's goes on to quote the statement's line, the calls on it included.
+            text = text.partition("\n")[0]
+        elif not _ORACLE_NO_FUNCTION.search(text):
             return None
+        text = text.lower()
         return next((entry for entry in _STORE_FUNCTIONS if f"{graph}{entry[0]}".lower() in text), None)
 
     seen: BaseException | None = failure

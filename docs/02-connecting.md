@@ -216,7 +216,10 @@ schema change. A user who may read the tables but not make them works once they 
 made is brought up to date as a pool first connects, by a user who may make tables and functions: until then a user who
 may only read it gets a `DrivineError` from `toFloat()` of a text naming the function it calls, `<graph>_to_float`,
 which came with store layout `drivine:18` (see [drivine.org/store-layout/18](https://drivine.org/store-layout/18/)). A
-statement of the object manager's says so too: an order of the query DSL by `div()` calls `<graph>_to_float`.
+statement of the object manager's says so too: an order of the query DSL by `div()` calls `<graph>_to_float`. So does a
+statement that calls one of the functions that came with `drivine:23`: `<graph>_key_text`, which `toString()` of a map
+calls, or `<graph>_lower`, by which a save and an ensure lower a
+[`CaseInsensitive`](06-fragments-and-views.md#lookups-that-ignore-case) field's copy.
 `toString()` of a list calls `<graph>_list_text`, which came with `drivine:17`, only where a pool's first connection
 finds it there and Postgres's JIT won't fire on it (`jit` off, no JIT in the server, or `jit_above_cost` negative or at
 least 10,000,000), since Postgres plans that function on every call; otherwise it writes the list's text where it is

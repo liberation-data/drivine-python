@@ -1,7 +1,7 @@
 """
-A store made before `<graph>_list_text` (store layout drivine:17) or `<graph>_to_float` (drivine:18), read by a user
-who may not make it: the store's failure for the missing function is told apart, and says to ensure the graph
-(drivine-cypher-spec#346, #633).
+A store made before `<graph>_list_text` (store layout drivine:17), `<graph>_to_float` (drivine:18), or drivine:23's
+`<graph>_key_text` and functions of casing, read by a user who may not make it: the store's failure for the missing
+function is told apart, and says to ensure the graph (drivine-cypher-spec#346, #633, #919, #953, #966).
 """
 
 from typing import Any
@@ -54,6 +54,76 @@ def test_postgres_undefined_function_naming_the_graphs_text_float_says_to_ensure
         "The graph 'g' needs ensuring by a user with DDL rights: its function g_to_float, which toFloat() of a text "
         "calls, is missing (it came with the store layout drivine:18) - see https://drivine.org/store-layout/23/"
     )
+
+
+@pytest.mark.parametrize(
+    ("message", "name", "called_by"),
+    [
+        ("function g_key_text(text) does not exist", "g_key_text", "toString() of a map"),
+        ("function g_lower(text) does not exist", "g_lower", "toLower() of a text, or a lowercased copy"),
+    ],
+)
+def test_names_store_layout_23s_functions_where_postgres_has_none(message: str, name: str, called_by: str):
+    # Worded alike in the three libraries (liberation-data/drivine#993).
+    missing = missing_store_function(psycopg.errors.UndefinedFunction(message), "g")
+    assert missing is not None
+    assert str(missing) == (
+        f"The graph 'g' needs ensuring by a user with DDL rights: its function {name}, which {called_by} calls, is "
+        "missing (it came with the store layout drivine:23) - see https://drivine.org/store-layout/23/"
+    )
+
+
+@pytest.mark.parametrize(
+    ("oracle_name", "name", "called_by"),
+    [
+        ("G_LOWER_SHORT", "g_lower_short", "toLower() of a text, or a lowercased copy"),
+        ("G_UPPER_SHORT", "g_upper_short", "toUpper() of a text"),
+        ("G_LOWER", "g_lower", "toLower() of a text, or a lowercased copy"),
+        ("G_UPPER", "g_upper", "toUpper() of a text"),
+        ("G_KEY_TEXT", "g_key_text", "toString() of a map"),
+    ],
+)
+def test_names_oracles_function_by_its_whole_name_not_a_shorter_one_it_holds(
+    oracle_name: str, name: str, called_by: str
+):
+    text = f"ORA-06575: Package or function {oracle_name} is in an invalid state"
+    failure = oracledb.DatabaseError(type("Detail", (), {"code": 6575, "message": text})())
+    failure.args = (text,)
+    missing = missing_store_function(failure, "g")
+    assert missing is not None
+    assert (
+        f"its function {name}, which {called_by} calls, is missing (it came with the store layout drivine:23)"
+        in str(missing)
+    )
+
+
+def test_oracle_naming_a_function_of_casing_within_a_compiled_writes_block_says_to_ensure_the_graph():
+    # A compiled write is a PL/SQL block: ORA-06550 holds the ORA-06575 of the function it calls, as Drivine for
+    # TypeScript matches it (liberation-data/drivine#993).
+    message = "ORA-06550: line 1, column 9:\nORA-06575: Package or function G_UPPER_SHORT is in an invalid state"
+    failure = oracledb.DatabaseError(type("Detail", (), {"code": 6550, "message": message})())
+    failure.args = (message,)
+    missing = missing_store_function(failure, "g")
+    assert missing is not None
+    assert "its function g_upper_short, which toUpper() of a text calls" in str(missing)
+
+
+@pytest.mark.parametrize(
+    ("graph", "function", "called_by"),
+    [
+        ("g_lower", "g_lower_key_text", "toString() of a map"),
+        ("g_upper", "g_upper_lower", "toLower() of a text, or a lowercased copy"),
+        ("g_upper", "g_upper_upper_short", "toUpper() of a text"),
+    ],
+)
+def test_a_graph_whose_name_ends_with_a_functions_suffix_names_the_function_it_lacks(
+    graph: str, function: str, called_by: str
+):
+    missing = missing_store_function(
+        psycopg.errors.UndefinedFunction(f"function {function}(text) does not exist"), graph
+    )
+    assert missing is not None
+    assert f"its function {function}, which {called_by} calls," in str(missing)
 
 
 def test_oracle_invalid_identifier_naming_the_graphs_list_text_says_to_ensure_the_graph():
@@ -172,3 +242,21 @@ async def test_a_postgres_connection_says_to_ensure_the_graph_where_a_compiled_s
     )
     with pytest.raises(psycopg.errors.UndefinedFunction):
         await run(Statement(f"SELECT {DEFAULT_GRAPH}_list_text('[]')", "SQL"))
+
+
+@pytest.mark.parametrize(
+    "primary",
+    # Another function that is missing, and an operator that is, which Postgres says as 42883 too.
+    ["function other(text) does not exist", "operator does not exist: text + integer"],
+)
+def test_a_functions_name_only_in_postgres_excerpt_of_the_statement_is_not_the_one_missing(primary: str):
+    # psycopg's message holds the statement's failing line after the primary message, calls of functions there included.
+    message = f"{primary}\nLINE 1: SELECT g_lower(a), other(b) FROM t\n                      ^\nHINT:  No function."
+    assert missing_store_function(psycopg.errors.UndefinedFunction(message), "g") is None
+
+
+def test_the_missing_function_is_named_not_one_postgres_excerpt_of_the_statement_also_calls():
+    message = "function g_lower(text) does not exist\nLINE 1: SELECT g_to_float(a), g_lower(b) FROM t"
+    missing = missing_store_function(psycopg.errors.UndefinedFunction(message), "g")
+    assert missing is not None
+    assert "its function g_lower, " in str(missing)

@@ -179,6 +179,21 @@ def test_an_unnamed_records_name_is_its_own_before_anothers_alias() -> None:
     assert [(it.name, it.property) for it in found] == [("chunk_cos", "embedding"), (None, "other")]
 
 
+def test_a_name_owned_by_a_record_the_module_cant_take_is_no_others_alias() -> None:
+    """
+    The index named `doc_dot` is left out, so a search of it is refused as one not made, not run on the index another
+    record's DDL alias gave that name; an unnamed record left out keeps its `<label>_<property>_vector` alike.
+    """
+    found = records.entries(
+        [
+            {"item": item(aliases=["doc_dot", "Chunk_other_vector", "chunks"])},
+            {"item": item(name="doc_dot", similarity="DOT")},
+            {"item": item(name=None, properties=["other"], dimensions=0)},
+        ]
+    )
+    assert [it.name for it in found] == ["Chunk_embedding_vector", "chunks"]
+
+
 @pytest.mark.parametrize("dimensions", [3, 3.0, "3", Decimal(3)])
 def test_reads_a_records_dimensions_as_a_whole_number_however_the_store_gives_it(dimensions: Any) -> None:
     (found,) = records.entries([item(dimensions=dimensions)])

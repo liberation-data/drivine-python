@@ -114,19 +114,22 @@ def entries(rows: Iterable[Any]) -> tuple[VectorIndexEntry, ...]:
     Each name is given once, with its own record's side table: a record's own name before another record's alias of
     it, and otherwise the first record's. The module searches the first index of a name, and `vectorTables` is keyed by
     name, so a name given twice could search one index's side table filtered by the other's label, leaving its nodes
-    out (liberation-data/drivine-python#677, drivine#980).
+    out (liberation-data/drivine-python#677, drivine#980). A record left out still owns its name, so no other record's
+    alias of it is given, and a search of it is refused.
     """
     records: list[tuple[VectorIndexEntry, str | None, Sequence[str]]] = []
+    owned: set[str] = set()
     for row in rows:
         item = _document(value_of(row))
         record = cast(Mapping[str, Any], item) if isinstance(item, Mapping) else None
+        if record is not None and (own := _own_name(record)) is not None:
+            owned.add(own)
         entry = _entry(record) if record is not None else None
         if record is None or entry is None:
             logger.debug("A vector index record the compiler can't take is left out: %s", row)
             continue
         name = record.get("name")
         records.append((entry, str(name) if name is not None else None, aliases_in(_document(record.get("details")))))
-    owned = {name if name is not None else entry.effective_name() for entry, name, _ in records}
     given: set[str] = set()
     found: list[VectorIndexEntry] = []
     for entry, name, aliases in records:
@@ -139,6 +142,21 @@ def entries(rows: Iterable[Any]) -> tuple[VectorIndexEntry, ...]:
                 given.add(alias)
                 found.append(dataclasses.replace(entry, name=alias))
     return tuple(found)
+
+
+def _own_name(item: Mapping[str, Any]) -> str | None:
+    """
+    The name the record's index owns, its own or `<label>_<property>_vector`, whether or not the module can take it: a
+    record left out still owns its name, so a search of it is refused rather than run on another's index by an alias.
+    """
+    name = item.get("name")
+    if name is not None:
+        return str(name)
+    properties: Any = _document(item.get("properties"))
+    label = item.get("label")
+    if isinstance(label, str) and isinstance(properties, list) and len(cast(list[Any], properties)) == 1:
+        return f"{label}_{cast(list[Any], properties)[0]}_vector"
+    return None
 
 
 def _entry(item: Mapping[str, Any]) -> VectorIndexEntry | None:

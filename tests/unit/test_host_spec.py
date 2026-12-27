@@ -34,6 +34,7 @@ from drivine.cypher.shared_compiler import SharedStore, compile_cypher
 from drivine.cypher.sql.compiled_cypher import CompiledCypher
 from drivine.query.query_specification import QuerySpecification
 from drivine.query.statement import Statement
+from drivine.schema.lower_copy_statements import LOWERING
 from tests.cypher.cypher_spec import Step, canonical, expanded, load, read
 
 CASES: list[dict[str, Any]] = read("host.yaml")["cases"]
@@ -89,7 +90,13 @@ class Hold:
     the read step reads."""
 
 
-HELD: dict[str, list[Hold]] = {}
+HELD: dict[str, list[Hold]] = {
+    # The vector index's side table (liberation-data/drivine-cypher-spec#834): the module's drivine_vector_pack and
+    # drivine_similarity, which this library's own drivine_similarity is registered over, and a BLOB's value, which the
+    # runner doesn't read yet.
+    "drivine_vector_pack": [Hold(671, (1, 2, 3, 7), pairs=True)],
+    "drivine_similarity": [Hold(671, (1, 2, 3, 4, 6, 8, 9, 10, 11, 12, 13, 14, 15, 16), pairs=True)],
+}
 """The holds of each case, by its name: see Hold. As Drivine for TypeScript's."""
 
 
@@ -148,6 +155,13 @@ async def test_step(monkeypatch: pytest.MonkeyPatch, case: dict[str, Any], index
 @pytest.mark.parametrize("case", CASES, ids=[it["name"] for it in CASES])
 async def test_pairs(case: dict[str, Any]) -> None:
     await held(held_pairs(case["name"]), f"{case['name']}: pairs", lambda: paired(case))
+
+
+def test_the_lowering_each_sql_stores_record_holds_is_the_one_host_yaml_pins() -> None:
+    # Each SQL store's record of the lowercased copies holds the module's lowering, which host.yaml pins as
+    # drivine_lower's version: copies recorded with another are filled in again (drivine-cypher-spec#960).
+    [lower] = [it for it in CASES if it["name"] == "drivine_lower"]
+    assert lower["version"] == LOWERING
 
 
 def test_holds_nothing_for_a_case_the_file_has_no_longer() -> None:

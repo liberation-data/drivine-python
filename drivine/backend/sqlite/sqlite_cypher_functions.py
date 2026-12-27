@@ -10,7 +10,10 @@ come from its SQLite extension (see sqlite_extension), as does `drivine_fts_word
 table holds, which no compiled statement calls but the index's catch-up before a search does (host version 10,
 liberation-data/drivine-cypher-spec#834). So do `drivine_lower` and `drivine_upper`, Cypher's `toLower` and `toUpper`,
 which lower and upper as Neo4j's JVM does, by its Unicode tables, not by the running Python's (host versions 11 and 13,
-liberation-data/drivine-cypher-spec#916, #919): nothing here registers either over them.
+liberation-data/drivine-cypher-spec#916, #919): nothing here registers either over them. Since host version 14 so do
+`drivine_key_text`, a map's key as `toString()` writes it, `drivine_text`, SQLite's length, substr and replace past a
+NUL (#927), and `drivine_vector_pack` and `drivine_similarity`, which pack an embedding and score two, for a vector
+index's side table (#834).
 
 - `drivine_split`, `drivine_reverse` and `drivine_uuid` are Cypher's `split`, `reverse` and `randomUUID`;
 - `drivine_math` works out Cypher's functions of numbers, `exp`, `log`, `sin` …, as Neo4j does;

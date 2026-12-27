@@ -153,6 +153,7 @@ def compile_cypher(
     fail_stored: bool = False,
     list_text_stored: bool = False,
     vector_indexes: Sequence[VectorIndexEntry] = (),
+    casing_stored: bool = True,
 ) -> CompiledCypher:
     """
     The statement compiled to the store's SQL over the graph's tables, with the values its parameters are bound to. On
@@ -166,7 +167,9 @@ def compile_cypher(
     of a list of open kind calls the graph's `<graph>_list_text` (drivine-cypher-spec#566); left out, the statement
     writes the list's text out where it is read, which gives the same text. `vector_indexes` are the graph's vector
     indexes, which `db.index.vector.queryNodes` finds by name: one not among them is refused as Neo4j refuses an index
-    that doesn't exist.
+    that doesn't exist. On Oracle `casing_stored` says whether `toLower()` and `toUpper()` call the graph's functions of
+    casing, `<graph>_lower`, `<graph>_lower_short`, `<graph>_upper` and `<graph>_upper_short`
+    (liberation-data/drivine-cypher-spec#919); false, they write the casing out where they are read, the same text.
     """
     request = json.dumps(
         {
@@ -181,6 +184,7 @@ def compile_cypher(
                 fail_stored=fail_stored,
                 list_text_stored=list_text_stored,
                 vector_indexes=vector_indexes,
+                casing_stored=casing_stored,
             ),
             "cypher": cypher,
             "parameters": written(parameters),
@@ -208,6 +212,7 @@ def compile_cypher(
         calls_stored_era=bool(stored.get("era", False)),
         calls_stored_temporal_arithmetic=bool(stored.get("temporalArithmetic", False)),
         calls_stored_fail=_calls_fail(stored, store, graph, (answer["sql"], *setup)),
+        calls_stored_casing=bool(stored.get("casing", False)),
         non_finite=bool(answer.get("nonFinite", False)),
     )
 
@@ -273,6 +278,7 @@ class SqlFragment:
     calls_stored_nulls_equal: bool = False
     calls_stored_era: bool = False
     calls_stored_temporal_arithmetic: bool = False
+    calls_stored_casing: bool = False
 
     @property
     def term(self) -> str:
@@ -305,13 +311,16 @@ def compile_fragment(
     indexed_properties: Iterable[tuple[str, str]] = (),
     nulls_equal_stored: bool = True,
     era_stored: bool = True,
+    casing_stored: bool = True,
 ) -> SqlFragment:
     """
     The `part` the Cypher expression `cypher` is, over the library's rows `variables`, compiled to the store's SQL over
     the graph's tables, as the module's `fragment` request answers it (its README, "Fragments"), with the values
     `parameters` bind, written as a statement's are. An order is `descending` where asked. On Oracle
     `indexed_properties`, each a label and a property, are the indexes an equality may be read through, and
-    `nulls_equal_stored` and `era_stored` whether it may call the functions the graph is made with. An expression the
+    `nulls_equal_stored`, `era_stored` and `casing_stored` whether it may call the functions the graph is made with:
+    with `casing_stored` false, `toLower()` and `toUpper()` write the casing out, as for a session that may not call
+    the graph's functions of casing (liberation-data/drivine-cypher-spec#919). An expression the
     module refuses, of a form no object manager writes among them, is a DrivineError of its refusal.
 
     The answer is kept for the same request (`FRAGMENTS_CACHED`): a query's fragments are the same each time it runs.
@@ -323,7 +332,14 @@ def compile_fragment(
     request = json.dumps(
         {
             "store": store.lower(),
-            "graph": _graph(store, graph, nulls_equal_stored, era_stored, sorted(set(indexed_properties))),
+            "graph": _graph(
+                store,
+                graph,
+                nulls_equal_stored,
+                era_stored,
+                sorted(set(indexed_properties)),
+                casing_stored=casing_stored,
+            ),
             "fragment": fragment,
             "parameters": written(parameters or {}),
         },
@@ -356,6 +372,7 @@ def compile_fragment(
         calls_stored_nulls_equal=bool(stored.get("nullsEqual", False)),
         calls_stored_era=bool(stored.get("era", False)),
         calls_stored_temporal_arithmetic=bool(stored.get("temporalArithmetic", False)),
+        calls_stored_casing=bool(stored.get("casing", False)),
     )
 
 
@@ -587,6 +604,7 @@ def _graph(
     fail_stored: bool = False,
     list_text_stored: bool = False,
     vector_indexes: Sequence[VectorIndexEntry] = (),
+    casing_stored: bool = True,
 ) -> dict[str, Any]:
     """
     The graph as the request has it: Oracle's options only on Oracle, where they mean something, and `failStored` on
@@ -598,7 +616,14 @@ def _graph(
     request is byte for byte as it was.
     """
     written_graph = _store_graph(
-        store, graph, nulls_equal_stored, era_stored, indexed_properties, temporal_arithmetic_stored, fail_stored
+        store,
+        graph,
+        nulls_equal_stored,
+        era_stored,
+        indexed_properties,
+        temporal_arithmetic_stored,
+        fail_stored,
+        casing_stored,
     )
     if store == "POSTGRES" and list_text_stored:
         written_graph["listTextStored"] = True
@@ -615,6 +640,7 @@ def _store_graph(
     indexed_properties: Sequence[tuple[str, str]],
     temporal_arithmetic_stored: bool,
     fail_stored: bool,
+    casing_stored: bool = True,
 ) -> dict[str, Any]:
     """The graph as the request has it, but for the options every store may be given (see `_graph`)."""
     if store != "ORACLE":
@@ -632,6 +658,7 @@ def _store_graph(
         "eraStored": era_stored,
         "temporalArithmeticStored": temporal_arithmetic_stored,
         **({"failStored": True} if fail_stored else {}),
+        "casingStored": casing_stored,
         "oracleReencodeJson": True,
         "oracleRowsAsText": True,
         "oracleReadsAsText": True,

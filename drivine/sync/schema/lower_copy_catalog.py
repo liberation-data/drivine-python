@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import logging
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Sequence
 from typing import Any
 
 from drivine.drivine_error import DrivineError
@@ -14,6 +14,7 @@ from drivine.schema.full_text_index_spec import FullTextIndexSpec
 from drivine.schema.lower_copy_statements import (
     CYPHER_LOWER_COPIES,
     LOWER_COPY_BATCH,
+    LOWERING,
     LowerCopyStatements,
     column_of,
 )
@@ -44,7 +45,7 @@ class LowerCopyCatalog:
 
     def __init__(
         self,
-        run: Callable[[str, Mapping[str, Any] | None], list[Any]],
+        run: Callable[..., list[Any]],
         statements: LowerCopyStatements,
         resolve_store: Callable[[], Any],
         max_age: float = MAX_AGE,
@@ -52,7 +53,9 @@ class LowerCopyCatalog:
         batch: int = LOWER_COPY_BATCH,
     ) -> None:
         """
-        `run` runs a statement on a schema connection of its own, outside any transaction; `resolve_store` makes the
+        `run` runs a statement on a schema connection of its own, outside any transaction, given its bindings, and
+        where it calls the graph's functions of casing, its form that writes them out (`casing_inline`, see
+        SchemaExecutor.run); `resolve_store` makes the
         store's `DrivineStore` node where it isn't there, for the graph engines' record.
         """
         self._run = run
@@ -90,11 +93,11 @@ class LowerCopyCatalog:
         """
         if not properties:
             return
-        stored: set[tuple[str, str]] = set() if again else self._stored()
+        stored: set[tuple[str, str]] = set() if again else self._current(self._records())
         for property in [it for it in properties if again or self._healed(it) or (label, it) not in stored]:
             filled = 0
             while True:
-                rows = self._run(self._statements.fill(label, property, self._batch), None)
+                rows = self._filled(label, property)
                 written = int(column_of(rows[0])) if rows else 0
                 filled += written
                 if written < self._batch:
@@ -114,13 +117,30 @@ class LowerCopyCatalog:
                 filled,
             )
 
-    def stored(self) -> set[tuple[str, str]]:
+    def _filled(self, label: str, property: str) -> list[Any]:
         """
-        The lowercased copies the store records as filled in, each `(label, property)`, read now, but for those to fill
-        in again though recorded (see _healed): the schema planner's `ReadLowerCopies`, which fills in only what this
-        leaves out. A lookup reads the whole record (see filled_in).
+        One fill of the copy of `property` on the nodes of `label`, with its form for a session that may not call the
+        graph's functions of casing where the store writes one: the connection runs the one its session may.
         """
-        return {it for it in self._stored() if not self._healed(it[1])}
+        fill = self._statements.fill(label, property, self._batch)
+        inline = self._statements.fill_casing_inline
+        if inline is None:
+            return self._run(fill, None)
+        return self._run(fill, None, casing_inline=inline(label, property, self._batch))
+
+    def stored(self) -> list[list[str | None]]:
+        """
+        The lowercased copies the store records as filled in, read now, but for those to fill in again though recorded
+        (see _healed): the schema planner's `ReadLowerCopies`, which fills in only what this leaves out. Each is
+        `[label, property]`, or on a store that records the lowering they were filled in by, `[label, property,
+        lowering]`, which the planner fills in again where it is another than the module's, or None. A lookup reads
+        the whole record (see
+        filled_in).
+        """
+        records = sorted((it for it in self._records() if not self._healed(it[1])), key=lambda it: it[:2])
+        if self._statements.stamped:
+            return [[label, property, lowering] for label, property, lowering in records]
+        return [[label, property] for label, property, _ in records]
 
     def _healed(self, property: str) -> bool:
         """
@@ -130,15 +150,27 @@ class LowerCopyCatalog:
         """
         return self._statements is not CYPHER_LOWER_COPIES and property.startswith("$")
 
-    def _stored(self) -> set[tuple[str, str]]:
-        """What the store records, read now."""
-        return set(self._statements.entries(self._run(self._statements.read, None)))
+    def _records(self) -> list[tuple[str, str, str | None]]:
+        """What the store records, read now: each record's label, property, and the lowering it holds, or None."""
+        return self._statements.entries(self._run(self._statements.read, None))
+
+    def _current(self, records: list[tuple[str, str, str | None]]) -> set[tuple[str, str]]:
+        """
+        The label and property of each of `records` whose copies are lowered as the module lowers: on a store that
+        records the lowering, those that hold LOWERING; one that holds another, or none, is filled in again, and until
+        then a lookup lowercases the property itself (drivine-cypher-spec#960).
+        """
+        return {
+            (label, property)
+            for label, property, lowering in records
+            if not self._statements.stamped or lowering == LOWERING
+        }
 
     def _read_again(self) -> None:
         """Reads the record again. One that can't be read leaves what was read last."""
         at = self._clock()
         try:
-            self._read = self._stored()
+            self._read = self._current(self._records())
         except Exception as e:
             # A store whose record can't be read is compared without the copies: slower, and the same answers.
             logger.debug("The record of lowercased copies could not be read, so they are not compared with: %s", e)

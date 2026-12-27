@@ -38,8 +38,11 @@ class PlanHost(Protocol):
         """Runs a statement of the marker's through the database's auto-commit manager: Cypher where `compiled`."""
         ...
 
-    async def read_lower_copies(self) -> list[list[str]] | None:
-        """The lowercased copies recorded as filled in, each `[label, property]`; None where none are kept."""
+    async def read_lower_copies(self) -> list[list[str | None]] | None:
+        """
+        The lowercased copies recorded as filled in, each `[label, property]`, or `[label, property, lowering]` where
+        the store records the lowering they were filled in by; None where none are kept.
+        """
         ...
 
     async def fill_lower_copies(self, label: str, properties: Sequence[str]) -> bool:
@@ -48,6 +51,14 @@ class PlanHost(Protocol):
 
     def changed(self) -> None:
         """Told once a statement has made or dropped an item, as what the host knows of the store's items is stale."""
+        ...
+
+    async def casing_stored(self) -> bool | None:
+        """
+        On Oracle, whether a schema session may call the graph's functions of casing, by which the plan samples the keys
+        a refill would make (`<graph>_lower_short`), else writes their lowering out (drivine-cypher-spec#919); None on
+        every other store, whose plan is asked without it.
+        """
         ...
 
 
@@ -63,11 +74,15 @@ async def run_plan(
     otherwise, a DrivineError with the plan's message, naming SchemaOptions where the module names drivine4j's settings.
     """
     errors: list[BaseException | None] = []
-    answer = plan.ask({"start": dict(request), "now": int(clock() * 1000)})
+    # Asked once, and given with the start and every resume alike: the state holds no flag, and a plan never samples by
+    # one lowering and goes on by the other (drivine-cypher-spec#919).
+    casing_stored = await host.casing_stored()
+    casing: dict[str, Any] = {} if casing_stored is None else {"casingStored": casing_stored}
+    answer = plan.ask({**casing, "start": dict(request), "now": int(clock() * 1000)})
     while answer.get("run") is not None:
         outcomes, error = await _round(answer["run"], host)
         errors.append(error)
-        answer = plan.ask({"resume": answer["state"], "outcomes": outcomes, "now": int(clock() * 1000)})
+        answer = plan.ask({**casing, "resume": answer["state"], "outcomes": outcomes, "now": int(clock() * 1000)})
     report: dict[str, Any] = answer["done"]
     # Under drivine.schema, as drivine-python's own schema managers log: the module names drivine4j's class.
     for line in report.get("log", []):

@@ -51,6 +51,12 @@ class QuerySpecification(Generic[T]):
         Where the object manager wrote a SQLite full-text search that reads its index's FTS5 table, what brings the
         table up to date before it runs: the connection's `query` runs it (see SqliteSession.searched).
         """
+        self.casing_inline: str | None = None
+        """
+        Where the object manager wrote an Oracle statement that calls the graph's functions of casing, the same
+        statement with the casing written out, which the connection runs where its session may not call them (see
+        GraphStatement.casing_inline).
+        """
         if statement is not None:
             self.with_statement(statement)
 

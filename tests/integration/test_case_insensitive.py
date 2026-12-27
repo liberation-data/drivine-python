@@ -5,6 +5,7 @@ that read it once it is. drivine4j's CaseInsensitiveCrossEngineTest.
 
 import asyncio
 import contextlib
+import logging
 import os
 import uuid
 from collections.abc import AsyncIterator, Iterator
@@ -265,8 +266,11 @@ class TestLookups:
         await asyncio.gather(
             *(StatelessGraphObjectManager(pm)._lower_copies().fill_in(label, [it], True) for it in properties * 2)
         )
-        recorded = await StatelessGraphObjectManager(pm)._lower_copies()._stored()
-        assert {it for it in recorded if it[0] == label} == {(label, it) for it in properties}
+        catalog = StatelessGraphObjectManager(pm)._lower_copies()
+        records = [it for it in await catalog._records() if it[0] == label]
+        # Each recorded once, and current: on a SQL store holding the module's lowering (drivine-cypher-spec#960).
+        assert sorted(it[:2] for it in records) == [(label, it) for it in properties]
+        assert catalog._current(records) == {(label, it) for it in properties}
 
     async def test_a_recreated_index_fills_the_copies_in_again(self, gom, pm, label):
         account = fragment(label)
@@ -337,6 +341,42 @@ class TestLookups:
         constraint = uniqueness_constraint(label, "email", ignore_case=True)
         assert (await gom.constraints.ensure(constraint)).status == "CREATED"
         assert (await stored(pm, label))["a1"][COPY] == "ada@x.com"
+
+
+class TestTheHeal:
+    """Copies a store holds that another lowering filled in, healed once, at ensure (drivine-cypher-spec#960)."""
+
+    async def test_on_a_sql_store_copies_recorded_by_another_lowering_are_found_and_filled_in_again_once(
+        self, pm, label, caplog: pytest.LogCaptureFixture
+    ):
+        if not (is_sqlite(pm) or is_postgres(pm) or is_oracle(pm)):
+            pytest.skip("The graph engines lower by toLower(), and their record holds no lowering.")
+        account = fragment(label)
+        index = range_index(label, "email", ignore_case=True)
+        await StatelessGraphObjectManager(pm).save(account(uuid="a1", email="\ua7cbx@X.com"))
+        await StatelessGraphObjectManager(pm).indexes.ensure(index)
+        # As a store written before the module lowered: U+A7CB left as the runtime's or the database's own lowering
+        # left it, and the record without a lowering.
+        await set_copy(pm, label, "a1", "\ua7cbx@x.com")
+        await pm.execute(
+            QuerySpecification[Any](
+                f"UPDATE drivine_schema SET details = '{{}}' WHERE kind = 'LOWER_COPY' AND label = '{label}'"
+            )
+        )
+
+        async def found() -> list[str]:
+            gom = StatelessGraphObjectManager(pm)
+            return [it.uuid for it in await gom.load_all(account, refs(account).email.eq_ignore_case("\ua7cbX@x.COM"))]
+
+        # Before the heal, the stale copy is not read: the lookup lowers the property itself.
+        assert await found() == ["a1"]
+        with caplog.at_level(logging.INFO, logger="drivine.schema"):
+            await StatelessGraphObjectManager(pm).indexes.ensure(index)
+            await StatelessGraphObjectManager(pm).indexes.ensure(index)
+        fills = [it.getMessage() for it in caplog.records if f"{label}.email" in it.getMessage()]
+        assert [it.split(" on ")[1] for it in fills] == ["1 node(s), and recorded that every node has it"]
+        assert (await stored(pm, label))["a1"][COPY] == "\u0264x@x.com"
+        assert await found() == ["a1"]
 
 
 class TestLongTexts:

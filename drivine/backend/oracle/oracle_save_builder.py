@@ -29,6 +29,7 @@ from drivine.backend.save_statement_builder import (
 from drivine.backend.sql.sql_json import to_json
 from drivine.backend.sql.sql_saves import fragment_of, stamp_excluded
 from drivine.backend.sql.value_layout import held_key, write_props
+from drivine.backend.store_statements import lowering
 from drivine.backend.view_projector import target
 from drivine.drivine_error import DrivineError
 from drivine.manager.null_policy import NullPolicy
@@ -314,7 +315,9 @@ class OracleSaveBuilder:
             'RETURNING CLOB) AS "result:json" FROM dual'
         )
         body = "\n".join(f"    {it}" for it in self._body)
-        text = f"""{prelude(self.graph, self._declarations, self._lowers)}
+
+        def text(casing_stored: bool) -> str:
+            return f"""{prelude(self.graph, self._declarations, self._lowers, casing_stored)}
 BEGIN
 {body}
     IF v_ok THEN
@@ -324,8 +327,18 @@ BEGIN
     END IF;
     DBMS_SQL.RETURN_RESULT(c);
 END;"""
+
         self._bindings["root"] = {"id": id_of(root, root_object)}
-        return SaveStatement.of(text, self._bindings, root, root_object, expected, [it.model for it in self._stamped])
+        # Written twice where it lowers a copy: the session runs the one it may (see GraphStatement.casing_inline).
+        return SaveStatement.of(
+            text(True),
+            self._bindings,
+            root,
+            root_object,
+            expected,
+            [it.model for it in self._stamped],
+            casing_inline=text(False) if self._lowers else None,
+        )
 
     def _node_write(
         self,
@@ -423,16 +436,18 @@ END;"""
         return f"${name}"
 
 
-def prelude(graph: OracleGraph, declarations: Sequence[str], lowers: bool = False) -> str:
+def prelude(graph: OracleGraph, declarations: Sequence[str], lowers: bool = False, casing_stored: bool = True) -> str:
     """
     The declarations every writing block holds: its state, and the procedures its body calls. The offered stamp is
-    bound as `$x_stamp`. With `lowers`, it declares `lower_node` too, for a block that writes lowercased copies.
+    bound as `$x_stamp`. With `lowers`, it declares `lower_node` too, for a block that writes lowercased copies, which
+    lowers each by the graph's `<graph>_lower` where `casing_stored`, else by the lowering written out, for a session
+    that may not call it (see `_lower_node`).
     """
     nodes = graph.nodes
     edges = graph.edges
     t = stamps.TOKEN
     declared = "\n".join(f"    {it}" for it in declarations)
-    lowering = f"\n\n{_lower_node(nodes)}" if lowers else ""
+    lowering = f"\n\n{_lower_node(nodes, lowering_into(graph, casing_stored))}" if lowers else ""
     return f"""DECLARE
     v_offered VARCHAR2(40) := $x_stamp;
     v_root NUMBER;
@@ -602,14 +617,25 @@ def prelude(graph: OracleGraph, declarations: Sequence[str], lowers: bool = Fals
     END;{lowering}"""
 
 
-def _lower_node(nodes: str) -> str:
+def lowering_into(graph: OracleGraph, casing_stored: bool) -> str:
+    """
+    The PL/SQL statement `lower_node` sets its copy `v` to the property's text `t` lowered by, as the module writes
+    it (store_statements.lowering, drivine-cypher-spec#919): `v := <graph>_lower(t);` where `casing_stored`, else
+    a query of the lowering written out, as compiled `toLower()` writes it for a session that may not call the graph's
+    functions of casing.
+    """
+    return lowering(graph.name, "t", casing_stored, into="v")
+
+
+def _lower_node(nodes: str, lowered: str) -> str:
     """
     `lower_node`: writes on the node the lowercased copy of each property `p_keys`, a JSON array, names as the node
     holds it (see held_key), from what it holds, under the user's name (`__drivine.lower.$mail` for `$$mail`), and
-    removes the copy of one that holds nothing, which an empty text is on Oracle. Oracle lowercases it, as it lowercases
-    what a lookup compares the copy with: see lower_copies. It is called once a write's change is told, so
-    the copies are no part of it. The copy is read and written as a CLOB, so a text past what a VARCHAR2 holds has its
-    copy too.
+    removes the copy of one that holds nothing, which an empty text is on Oracle. `lowered`, the module's statement that
+    sets `v` to `t` lowered (see lowering_into), lowercases it as compiled `toLower()` lowercases what a lookup
+    compares the copy with, and as a fill does (drivine-cypher-spec#960): see lower_copies. It is called once a write's
+    change is told, so the copies are no part of it. The copy is read and written as a CLOB, so a text past what a
+    VARCHAR2 holds has its copy too.
     """
     return f"""    -- Writes the lowercased copy of each property p_keys names from what the node holds, and removes the copy of one
     -- that holds nothing. Called once the write's change is told: the copies are no part of it.
@@ -619,6 +645,7 @@ def _lower_node(nodes: str) -> str:
         lowered JSON_ARRAY_T := JSON_ARRAY_T.parse(p_keys);
         k VARCHAR2(4000);
         c VARCHAR2(4000);
+        t CLOB;
         v CLOB;
     BEGIN
         SELECT props INTO held FROM {nodes} WHERE nid = p;
@@ -628,7 +655,10 @@ def _lower_node(nodes: str) -> str:
             -- k is the property as the node holds it; its copy is named for the user's name, $mail for $$mail.
             c := '{lower_copies.PREFIX}' || CASE WHEN SUBSTR(k, 1, 2) = '$$' THEN SUBSTR(k, 2) ELSE k END;
             v := NULL;
-            IF o.has(k) AND NOT o.get(k).is_null THEN v := LOWER(o.get_clob(k)); END IF;
+            IF o.has(k) AND NOT o.get(k).is_null THEN
+                t := o.get_clob(k);
+                {lowered}
+            END IF;
             -- Oracle keeps an empty text as null, so an empty property has no copy.
             IF v IS NULL OR LENGTH(v) = 0 THEN o.remove(c);
             ELSE o.put(c, v); END IF;

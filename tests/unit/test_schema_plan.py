@@ -58,6 +58,8 @@ class Host:
         self.executor: Any = None
         self.copies: Any = None
         self.told = 0
+        self.casing: bool | None = None
+        """What the host says of whether a session may call the Oracle graph's functions of casing: None, unasked."""
 
     async def run(
         self, statement: str | Mapping[str, Any], parameters: Mapping[str, Any], once: bool = False
@@ -85,6 +87,9 @@ class Host:
     def changed(self) -> None:
         self.told += 1
 
+    async def casing_stored(self) -> bool | None:
+        return self.casing
+
 
 class SyncHost:
     """`host` as the sync API's plan driver calls one: its statements answered and recorded in `host`."""
@@ -109,6 +114,9 @@ class SyncHost:
 
     def changed(self) -> None:
         self.host.changed()
+
+    def casing_stored(self) -> bool | None:
+        return self.host.casing
 
 
 def claims(statement: str) -> bool:

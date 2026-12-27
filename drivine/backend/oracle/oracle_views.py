@@ -24,8 +24,8 @@ class OracleViews(SqlViews):
 
     empty_object = "JSON('{}')"
 
-    def __init__(self, graph: OracleGraph, depth: Mapping[str, int] | None = None) -> None:
-        super().__init__(graph, depth, "ORACLE")
+    def __init__(self, graph: OracleGraph, depth: Mapping[str, int] | None = None, casing_stored: bool = True) -> None:
+        super().__init__(graph, depth, "ORACLE", casing_stored)
 
     def object(self, entries: Sequence[tuple[str, str]]) -> str:
         return f"JSON_OBJECT({', '.join(f'{sql_text(key)} VALUE {value}' for key, value in entries)} RETURNING JSON)"

@@ -17,7 +17,13 @@ from drivine.backend.sql.sql_catalog import (
 from drivine.backend.sql.sql_graph import sql_text
 from drivine.backend.sqlite.sqlite_graph import JSON_ROWS, LOWER_COPIES, SqliteGraph, has_label, text_of
 from drivine.schema.full_text_index_spec import FullTextIndexSpec
-from drivine.schema.lower_copy_statements import LOWER_COPY_KIND, LowerCopyStatements, Recording, catalog_entries
+from drivine.schema.lower_copy_statements import (
+    LOWER_COPY_KIND,
+    LOWERING,
+    LowerCopyStatements,
+    Recording,
+    catalog_entries,
+)
 from drivine.schema.range_index_spec import RangeIndexSpec
 from drivine.schema.schema_grammar import SchemaGrammar, portable_pins, sampled_node_id
 from drivine.schema.schema_item import SchemaItem
@@ -80,8 +86,10 @@ def sqlite_schema_grammar(graph: SqliteGraph) -> SchemaGrammar:
 def _lower_copies(graph: SqliteGraph) -> LowerCopyStatements:
     """
     The lowercased copies on SQLite, as drivine4j's `SqliteLowerCopies` writes them: a property of the node's JSON,
-    filled in by the function Drivine registers, which lowercases it as a lookup lowercases what it compares the copy
-    with, and recorded as a row of the graph's catalog, of kind `LOWER_COPY`, as on Oracle and Postgres.
+    filled in by the module's `drivine_lower_copies`, which lowercases it as a lookup lowercases what it compares the
+    copy with, and recorded as a row of the graph's catalog, of kind `LOWER_COPY`, as on Oracle and Postgres. The row
+    holds the lowering they were filled in by, and is written over where it is there, so copies filled in by another
+    lowering, or recorded before there was one, are filled in again once (drivine-cypher-spec#960).
     """
 
     def fill(label: str, property: str, batch: int) -> str:
@@ -94,15 +102,18 @@ def _lower_copies(graph: SqliteGraph) -> LowerCopyStatements:
         return Recording(
             f"INSERT INTO {graph.catalog} (kind, label, properties, name, object_name, details) "
             f"VALUES ({sql_text(LOWER_COPY_KIND)}, {sql_text(label)}, {sql_text(catalog_properties([property]))}, "
-            "NULL, NULL, '{}') ON CONFLICT (kind, label, properties) DO NOTHING"
+            f"NULL, NULL, json_object('lowering', {sql_text(LOWERING)})) "
+            "ON CONFLICT (kind, label, properties) DO UPDATE SET details = excluded.details"
         )
 
     return LowerCopyStatements(
-        read=f'SELECT label AS "label", properties AS "properties" FROM {graph.catalog} WHERE kind = '
+        read='SELECT label AS "label", properties AS "properties", '
+        f"json_extract(details, '$.lowering') AS \"lowering\" FROM {graph.catalog} WHERE kind = "
         f"{sql_text(LOWER_COPY_KIND)}",
         fill=fill,
         record=record,
         entries=catalog_entries,
+        stamped=True,
     )
 
 

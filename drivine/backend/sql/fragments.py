@@ -92,7 +92,9 @@ class Fragments:
     the statement to bind beside its own (see `bound_beside`); `hints`, in the order they were first asked for and each
     once, are the optimizer hints the statement's outermost `SELECT` or `DELETE` carries (see oracle_fragments.hinted);
     `non_finite` whether a value one gives may be NaN or an infinity; on Oracle the `calls_stored_*` flags whether
-    one calls the graph's stored function of that name, which the session must be able to call (see OracleConnection);
+    one calls the graph's stored function of that name, which the session must be able to call (see OracleConnection),
+    but for `calls_stored_casing`: with `casing_stored` false, the fragments write the casing out, as the object manager
+    has them written for a session that may not call the graph's functions of casing (drivine-cypher-spec#919);
     and `labels_implied`, in the order of `labels`, those of the root's labels that the DSL's filter or its keyset, as
     the module answers them (SqlFragment.implied_labels), keeps only rows of, which the statement needn't test again.
     """
@@ -106,6 +108,7 @@ class Fragments:
         indexed: Iterable[tuple[str, str]] = (),
         nulls_equal_stored: bool = True,
         era_stored: bool = True,
+        casing_stored: bool = True,
     ) -> None:
         self.store: SharedStore = store
         self.graph = graph
@@ -114,6 +117,7 @@ class Fragments:
         self.indexed = tuple(sorted(set(indexed)))
         self.nulls_equal_stored = nulls_equal_stored
         self.era_stored = era_stored
+        self.casing_stored = casing_stored
         self.parameters: dict[str, Any] = {}
         self.hints: list[str] = []
         self.non_finite = False
@@ -121,6 +125,7 @@ class Fragments:
         self.calls_stored_nulls_equal = False
         self.calls_stored_era = False
         self.calls_stored_temporal_arithmetic = False
+        self.calls_stored_casing = False
         self._count = 0
 
     def names(self) -> Names:
@@ -246,6 +251,7 @@ class Fragments:
             indexed_properties=self.indexed,
             nulls_equal_stored=self.nulls_equal_stored,
             era_stored=self.era_stored,
+            casing_stored=self.casing_stored,
         )
         self.take(fragment)
         return fragment
@@ -269,6 +275,7 @@ class Fragments:
         self.calls_stored_temporal_arithmetic = (
             self.calls_stored_temporal_arithmetic or fragment.calls_stored_temporal_arithmetic
         )
+        self.calls_stored_casing = self.calls_stored_casing or fragment.calls_stored_casing
 
     def bound_beside(self, own: Mapping[str, Any]) -> dict[str, Any]:
         """

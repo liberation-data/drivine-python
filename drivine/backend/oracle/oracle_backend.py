@@ -79,8 +79,22 @@ class OracleBackend:
     functions they call, travels with their text and is written into each statement here (see oracle_fragments).
     """
 
-    def __init__(self, graph: OracleGraph | None = None) -> None:
+    def __init__(self, graph: OracleGraph | None = None, casing_stored: bool = True) -> None:
+        """
+        `casing_stored` false writes the query DSL's fragments with the casing written out, for a session that may not
+        call the graph's functions of casing (see `without_casing`).
+        """
         self.graph = graph or OracleGraph()
+        self.casing_stored = casing_stored
+
+    def without_casing(self) -> OracleBackend:
+        """
+        This backend, writing the query DSL's fragments with `toLower()` and `toUpper()` written out, not calling the
+        graph's functions of casing: the object manager writes a statement with it where the fragments call them and
+        its session may not call them, rather than refuse it (drivine-cypher-spec#919). Byte for byte the fragments
+        written before the functions.
+        """
+        return OracleBackend(self.graph, casing_stored=False)
 
     def render_query(
         self,
@@ -131,6 +145,7 @@ class OracleBackend:
             ROW_ALIAS,
             root_labels(target),
             [(it.label, it.properties[0]) for it in indexed if it.properties],
+            casing_stored=self.casing_stored,
         )
 
     def load_all_fragments(
@@ -167,7 +182,7 @@ class OracleBackend:
         page: Page | None = None,
         tested: Sequence[str] = (),
     ) -> GraphStatement:
-        views = OracleViews(self.graph, depth)
+        views = OracleViews(self.graph, depth, self.casing_stored)
         return self._statement(
             "\n".join(
                 [
@@ -180,7 +195,7 @@ class OracleBackend:
         )
 
     def load_view(self, model: GraphViewModel, depth: Mapping[str, int] | None = None) -> GraphStatement:
-        views = OracleViews(self.graph, depth)
+        views = OracleViews(self.graph, depth, self.casing_stored)
         return IdKeyedStatement.of(
             self._statement(
                 "\n".join(
@@ -221,7 +236,9 @@ class OracleBackend:
             return IdKeyedStatement.of(self._deleting(root, filter_, by_id=True))
         if not isinstance(target, GraphViewModel):
             raise DrivineError(f"A cascade follows a view's relationships. {root.type.__name__} is a NodeFragment.")
-        cascaded = OracleViews(self.graph).cascade(target, "n.nid IN (SELECT column_value FROM TABLE(v_roots))")
+        cascaded = OracleViews(self.graph, casing_stored=self.casing_stored).cascade(
+            target, "n.nid IN (SELECT column_value FROM TABLE(v_roots))"
+        )
         reached = "\n        UNION ALL ".join(cascaded.reached)
         if not cascaded.reached:
             targets = "NULL;"
@@ -265,7 +282,9 @@ END;""")
         if not isinstance(target, GraphViewModel):
             return []
         roots = hinted(f"SELECT {ROW_ALIAS}.nid {self._found_by_id(target.root, self._deleted_where(target, where))}")
-        cascaded = OracleViews(self.graph).cascade(target, "n.nid IN (SELECT nid FROM cascade_roots)")
+        cascaded = OracleViews(self.graph, casing_stored=self.casing_stored).cascade(
+            target, "n.nid IN (SELECT nid FROM cascade_roots)"
+        )
         return [
             CascadeDepthCheck(
                 it.view,
@@ -323,10 +342,10 @@ END;""")
         )
 
     def nearest(self, target: TargetModel, search: NearestSearch) -> GraphStatement:
-        return OracleSearch(self.graph).nearest(target, search)
+        return OracleSearch(self.graph, self.casing_stored).nearest(target, search)
 
     def matching(self, target: TargetModel, search: MatchingSearch) -> GraphStatement:
-        return OracleSearch(self.graph).matching(target, search)
+        return OracleSearch(self.graph, self.casing_stored).matching(target, search)
 
     def save(
         self,
@@ -380,7 +399,7 @@ END;""")
         path_targets: Mapping[str, FragmentModel],
         labels_of_class: Callable[[type], list[str]],
     ) -> GraphStatement:
-        return OracleGroups(self.graph).build(model, query, path_targets, labels_of_class)
+        return OracleGroups(self.graph, self.casing_stored).build(model, query, path_targets, labels_of_class)
 
     def related(self, origin: MatchedNode, type: str, direction: Direction, target: FragmentModel) -> GraphStatement:
         return OracleWrites(self.graph).related(origin, type, direction, target)
@@ -437,7 +456,10 @@ END;""")
     def _view_where(
         self, model: GraphViewModel, where: str | None, depth: Mapping[str, int] | None = None
     ) -> str | None:
-        parts = [*([f"({where})"] if where else []), *OracleViews(self.graph, depth).requirements(model, ROW_ALIAS)]
+        parts = [
+            *([f"({where})"] if where else []),
+            *OracleViews(self.graph, depth, self.casing_stored).requirements(model, ROW_ALIAS),
+        ]
         return " AND ".join(parts) if parts else None
 
     def _from(self, model: FragmentModel, where: str | None = None, tested: Sequence[str] = ()) -> str:

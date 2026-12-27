@@ -71,11 +71,14 @@ class SqlPlanHost:
         persistence_manager: Any,
         copies: LowerCopyCatalog | None,
         changed: Callable[[], None],
+        oracle: bool = False,
     ) -> None:
+        """`oracle` says the store is Oracle, whose plan is asked whether a session may call its functions of casing."""
         self.executor = executor
         self.persistence_manager = persistence_manager
         self.copies = copies
         self._changed = changed
+        self._oracle = oracle
 
     async def run(
         self, statement: str | Mapping[str, Any], parameters: Mapping[str, Any], once: bool = False
@@ -93,10 +96,10 @@ class SqlPlanHost:
             return []
         return [value_of(it) for it in await self.persistence_manager.query(spec)]
 
-    async def read_lower_copies(self) -> list[list[str]] | None:
+    async def read_lower_copies(self) -> list[list[str | None]] | None:
         if self.copies is None:
             return None
-        return [[label, property] for label, property in sorted(await self.copies.stored())]
+        return await self.copies.stored()
 
     async def fill_lower_copies(self, label: str, properties: Sequence[str]) -> bool:
         if self.copies is None:
@@ -106,6 +109,9 @@ class SqlPlanHost:
 
     def changed(self) -> None:
         self._changed()
+
+    async def casing_stored(self) -> bool | None:
+        return await self.executor.casing_stored() if self._oracle else None
 
 
 @dataclass(frozen=True)

@@ -2,6 +2,7 @@
 # pyright: reportUnknownMemberType=false, reportUnknownVariableType=false, reportUnknownArgumentType=false
 from __future__ import annotations
 
+import json
 from collections.abc import Sequence
 from typing import Any
 
@@ -20,7 +21,13 @@ from drivine.backend.sql.sql_graph import sql_text
 from drivine.backend.sql.value_layout import held_key
 from drivine.model import lower_copies
 from drivine.schema.full_text_index_spec import FullTextIndexSpec
-from drivine.schema.lower_copy_statements import LOWER_COPY_KIND, LowerCopyStatements, Recording, catalog_entries
+from drivine.schema.lower_copy_statements import (
+    LOWER_COPY_KIND,
+    LOWERING,
+    LowerCopyStatements,
+    Recording,
+    catalog_entries,
+)
 from drivine.schema.range_index_spec import RangeIndexSpec
 from drivine.schema.schema_grammar import SchemaGrammar, portable_pins, sampled_node_id
 from drivine.schema.schema_item import SchemaItem
@@ -76,8 +83,11 @@ def postgres_schema_grammar(graph: PostgresGraph) -> SchemaGrammar:
 def _lower_copies(graph: PostgresGraph) -> LowerCopyStatements:
     """
     The lowercased copies on Postgres, as drivine4j's `PostgresLowerCopies` writes them: a property of the node's
-    JSON, filled in by an update of the label's nodes that Postgres lowercases with `lower`, and removed where the
-    property has no value; recorded as a row of the graph's catalog, of kind `LOWER_COPY`.
+    JSON, filled in by an update of the label's nodes that lowercases it with the graph's `<graph>_lower`, the
+    module's function that lowers as compiled `toLower()` does, and removed where the property has no value; recorded
+    as a row of the graph's catalog, of kind `LOWER_COPY`, which holds the lowering and is written over where it is
+    there, so copies filled in by another lowering, Postgres's own `lower` among them, are filled in again once
+    (drivine-cypher-spec#960).
     """
 
     def fill(label: str, property: str, batch: int) -> str:
@@ -90,12 +100,12 @@ def _lower_copies(graph: PostgresGraph) -> LowerCopyStatements:
                 "WITH written AS (",
                 f"    UPDATE {graph.nodes} n",
                 f"    SET props = CASE WHEN n.props ->> {sql_text(held)} IS NULL THEN n.props - {copy_key}",
-                f"                     ELSE n.props || jsonb_build_object({copy_key}, lower(n.props ->> "
+                f"                     ELSE n.props || jsonb_build_object({copy_key}, {graph.name}_lower(n.props ->> "
                 f"{sql_text(held)})) END",
                 "    WHERE n.nid IN (",
                 f"        SELECT m.nid FROM {graph.nodes} m",
                 f"        WHERE {has_labels('m', [label])} AND {text_of('m', lower_copies.of(property))} IS DISTINCT "
-                f"FROM lower({text_of('m', held)})",
+                f"FROM {graph.name}_lower({text_of('m', held)})",
                 f"        LIMIT {batch})",
                 "    RETURNING 1)",
                 'SELECT count(*) AS "written" FROM written',
@@ -106,15 +116,17 @@ def _lower_copies(graph: PostgresGraph) -> LowerCopyStatements:
         return Recording(
             f"INSERT INTO {graph.catalog} (kind, label, properties, name, object_name, details) "
             f"VALUES ({sql_text(LOWER_COPY_KIND)}, {sql_text(label)}, {sql_text(catalog_properties([property]))}, "
-            "NULL, NULL, '{}') ON CONFLICT (kind, label, properties) DO NOTHING"
+            f"NULL, NULL, {sql_text(json.dumps({'lowering': LOWERING}, separators=(',', ':')))}) "
+            "ON CONFLICT (kind, label, properties) DO UPDATE SET details = excluded.details"
         )
 
     return LowerCopyStatements(
-        read=f'SELECT label AS "label", properties AS "properties" FROM {graph.catalog} WHERE kind = '
-        f"{sql_text(LOWER_COPY_KIND)}",
+        read='SELECT label AS "label", properties AS "properties", '
+        f"details ->> 'lowering' AS \"lowering\" FROM {graph.catalog} WHERE kind = {sql_text(LOWER_COPY_KIND)}",
         fill=fill,
         record=record,
         entries=catalog_entries,
+        stamped=True,
     )
 
 

@@ -27,11 +27,11 @@ class OracleGroups(FragmentGroups):
 
     store: SharedStore = "ORACLE"
 
-    def __init__(self, graph: OracleGraph) -> None:
-        super().__init__(graph)
+    def __init__(self, graph: OracleGraph, casing_stored: bool = True) -> None:
+        super().__init__(graph, casing_stored)
 
     def _views(self) -> OracleViews:
-        return OracleViews(cast(OracleGraph, self.graph))
+        return OracleViews(cast(OracleGraph, self.graph), casing_stored=self._casing_stored)
 
     def _aggregated(self, views: SqlViews, property: str) -> str:
         """The property where a number is stored, null otherwise, by the name the layout holds it by (`$$score`)."""

@@ -34,6 +34,7 @@ CHECKS = (
     ("nulls_equal", "_nulls_equal(JSON('[1]'), JSON('[1]'))"),
     ("era", "_era('0000-01-01')"),
     ("temporal_arithmetic", "_temporal_arith('+', JSON("),
+    ("casing", "_lower(TO_CLOB('A'))"),
 )
 """What each check calls, by the function it asks of."""
 
@@ -67,8 +68,8 @@ class Cursor:
 
 class Session:
     """
-    A session whose checks of each function, `nulls_equal`, `era` and `temporal_arithmetic`, give their outcomes in
-    turn, and whose every other statement gives no rows.
+    A session whose checks of each function, `nulls_equal`, `era`, `temporal_arithmetic` and `casing`, give their
+    outcomes in turn, and whose every other statement gives no rows.
     """
 
     def __init__(
@@ -76,11 +77,13 @@ class Session:
         nulls_equal: tuple[int | str, ...] = (),
         era: tuple[int | str, ...] = (),
         temporal_arithmetic: tuple[int | str, ...] = (),
+        casing: tuple[int | str, ...] = (),
     ) -> None:
         self.outcomes = {
             "nulls_equal": list(nulls_equal),
             "era": list(era),
             "temporal_arithmetic": list(temporal_arithmetic),
+            "casing": list(casing),
         }
         self.run: list[str] = []
         self.autocommit = True
@@ -269,7 +272,7 @@ async def test_a_compiled_statement_that_finds_the_lists_text_function_missing_s
     with pytest.raises(DrivineError, match=missing) as failed:
         await connection(Dropped(g), g).query(QuerySpecification[Any](cypher_statement(read)))
     assert isinstance(failed.value.__cause__, oracledb.DatabaseError)
-    with pytest.raises(DrivineError, match="store-layout/22"):
+    with pytest.raises(DrivineError, match="store-layout/23"):
         await connection(Dropped(g), g).open_cursor(CursorSpecification[Any](cypher_statement(read)))
     with pytest.raises(oracledb.DatabaseError):
         await connection(Dropped(g), g).query(QuerySpecification[Any](f"SELECT {g}_list_text(v) FROM t"))
@@ -302,12 +305,12 @@ class SyncDropped(Dropped):
 def test_the_sync_api_says_to_ensure_the_graph_where_a_compiled_statement_finds_the_lists_text_function_missing(now):
     g = a_graph()
     read = "MATCH (n) RETURN toString(n.l)"
-    with pytest.raises(DrivineError, match="store-layout/22") as failed:
+    with pytest.raises(DrivineError, match="store-layout/23") as failed:
         SyncOracleConnection(SyncDropped(g), None, "s", g, "db|me").query(
             QuerySpecification[Any](cypher_statement(read))
         )
     assert isinstance(failed.value.__cause__, oracledb.DatabaseError)
-    with pytest.raises(DrivineError, match="store-layout/22"):
+    with pytest.raises(DrivineError, match="store-layout/23"):
         SyncOracleConnection(SyncDropped(g), None, "s", g, "db|me").open_cursor(
             CursorSpecification[Any](cypher_statement(read))
         )

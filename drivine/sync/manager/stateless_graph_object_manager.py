@@ -17,6 +17,7 @@ from drivine.backend.graph_statement import GraphStatement
 from drivine.backend.matching_search import FullTextIndexLookup, MatchingSearch
 from drivine.backend.nearest_search import NearestSearch
 from drivine.backend.oracle import oracle_indexed_properties
+from drivine.backend.oracle.oracle_fragments import calls_casing
 from drivine.backend.page import Page
 from drivine.backend.save_statement import SaveStatement
 from drivine.backend.save_statement_builder import id_of, items, packed, props_of, root_of, stored, target
@@ -113,10 +114,12 @@ class StatelessGraphObjectManager:
         self._identity: StoreIdentity | None = None
         self._lower_copy_catalog: LowerCopyCatalog | None = None
         """See `_lower_copies`."""
+        self._casing_callable = False
+        """Whether a session of this manager's was found to call the Oracle graph's casing functions: see `_casing`."""
         self.edges = EdgeOperations(self.registry, self._run_one, self._query, self.mapper, self.backend, self._used)
         """Relationships on their own, between stored nodes: see EdgeOperations."""
         self.groups = GroupOperations(
-            self.registry, self._query, self.mapper, self.backend, self._group_lookups, self._used
+            self.registry, self._query, self.mapper, self.backend, self._group_lookups, self._used, self._casing
         )
         """Grouped reads: see GroupOperations."""
         self.index_advice = IndexAdvicePolicy.WARN
@@ -176,7 +179,9 @@ class StatelessGraphObjectManager:
             if graph is not None and store == "oracle":
                 oracle_indexed_properties.changed(graph.name)
 
-        host = SqlPlanHost(self._schema_executor(), self.persistence_manager, self._lower_copies(), changed)
+        host = SqlPlanHost(
+            self._schema_executor(), self.persistence_manager, self._lower_copies(), changed, store == "oracle"
+        )
         return SchemaPlanning(SchemaPlan(store, graph.name if graph is not None else None), self.database, host)
 
     def store_identity(self) -> StoreIdentity:
@@ -264,8 +269,10 @@ class StatelessGraphObjectManager:
             )
         page = Page(rendered.order_by, rendered.skip, rendered.limit)
         if isinstance(target, GraphViewModel):
-            statement = self.backend.load_all_views(
-                target, rendered.where, rendered.depth, page, rendered.labels_tested
+            statement = self._cased(
+                lambda backend: backend.load_all_views(
+                    target, rendered.where, rendered.depth, page, rendered.labels_tested
+                )
             )
             rows = self.persistence_manager.query(statement.spec(rendered.bindings))
             views = [self.mapper.view(target, row) for row in rows]
@@ -287,7 +294,7 @@ class StatelessGraphObjectManager:
         if id is NO_NODE:
             return None
         if isinstance(target, GraphViewModel):
-            statement = self.backend.load_view(target, depth)
+            statement = self._cased(lambda backend: backend.load_view(target, depth))
         else:
             statement = self.backend.load_fragment(target)
         rows = self.persistence_manager.query(statement.spec({"id": id}))
@@ -307,7 +314,9 @@ class StatelessGraphObjectManager:
         where = self._lookups(where, target)
         rendered = self._rendered(target, where, bindings, Query(), self._filter_indexes(where))
         if isinstance(target, GraphViewModel):
-            statement = self.backend.count_views(target, rendered.where, None, rendered.labels_tested)
+            statement = self._cased(
+                lambda backend: backend.count_views(target, rendered.where, None, rendered.labels_tested)
+            )
         else:
             statement = self.backend.count_fragments(target, rendered.where, rendered.labels_tested)
         return self.persistence_manager.get_one(statement.spec(rendered.bindings))
@@ -351,21 +360,19 @@ class StatelessGraphObjectManager:
                 f"search_k must be a whole number of at least top_k ({top_k}): a narrower search only loses hits."
             )
         label = partition_label or root.labels[0]
-        statement = self.backend.nearest(
-            target,
-            NearestSearch(
-                label,
-                searched.property,
-                searched.similarity,
-                search_k if search_k is not None else top_k,
-                predicate,
-                threshold is not None,
-                top_k if search_k is not None else None,
-                _checked(depth) or {},
-                self._vector_table(label, searched.property, len(vector)),
-                len(vector),
-            ),
+        nearest = NearestSearch(
+            label,
+            searched.property,
+            searched.similarity,
+            search_k if search_k is not None else top_k,
+            predicate,
+            threshold is not None,
+            top_k if search_k is not None else None,
+            _checked(depth) or {},
+            self._vector_table(label, searched.property, len(vector)),
+            len(vector),
         )
+        statement = self._cased(lambda backend: backend.nearest(target, nearest))
         rows = self.persistence_manager.query(
             statement.spec({**values, "_vector": list(vector), "_threshold": threshold})
         )
@@ -419,19 +426,17 @@ class StatelessGraphObjectManager:
                 else f"{root.type.__name__} declares no FullTextIndex to search."
             )
         _check_top_k(top_k)
-        statement = self.backend.matching(
-            target,
-            MatchingSearch(
-                root.labels[0],
-                chosen,
-                top_k,
-                predicate,
-                threshold is not None,
-                _checked(depth) or {},
-                text=text,
-                index=self._full_text_index(root.labels[0], chosen),
-            ),
+        matching = MatchingSearch(
+            root.labels[0],
+            chosen,
+            top_k,
+            predicate,
+            threshold is not None,
+            _checked(depth) or {},
+            text=text,
+            index=self._full_text_index(root.labels[0], chosen),
         )
+        statement = self._cased(lambda backend: backend.matching(target, matching))
         rows = self.persistence_manager.query(statement.spec({**values, "_threshold": threshold}))
         return [Scored(self._mapped(target, row["value"]), row["score"]) for row in rows]
 
@@ -783,12 +788,49 @@ class StatelessGraphObjectManager:
     ) -> tuple[str | None, dict[str, Any]]:
         """
         A filter as a predicate over `n`, with its values: as the caller wrote it, read as the store reads it (see the
-        backend's `written`), or conditions written for the store.
+        backend's `written`), or conditions written for the store, with the casing written out where they call the
+        Oracle graph's functions of casing and the session may not (see `_casing`).
         """
         if where is None or isinstance(where, str):
             return self.backend.written(where, bindings) if where else where, dict(bindings or {})
         written, values = self.backend.render_where(where, target_, self._labels)
+        if calls_casing(written):
+            inline = self._casing()
+            if inline is not None:
+                written, values = inline.render_where(where, target_, self._labels)
         return written, {**(bindings or {}), **values}
+
+    def _cased(self, build: Callable[[Any], GraphStatement]) -> GraphStatement:
+        """
+        The statement `build` writes with the backend, written again with the backend that writes the casing out where
+        the fragments in it, a view's own among them (a path ordered by a hop's property), call the Oracle graph's
+        functions of casing and the session may not call them (see `_casing`).
+        """
+        statement = build(self.backend)
+        if statement.calls is not None and statement.calls.casing:
+            inline = self._casing()
+            if inline is not None:
+                return build(inline)
+        return statement
+
+    def _casing(self) -> Any | None:
+        """
+        The backend that writes the query DSL's fragments with `toLower()` and `toUpper()` written out, where they call
+        the Oracle graph's functions of casing and this manager's session may not call them; None where it may, or
+        where the backend writes none. Such a statement is written so, as a Cypher statement is compiled again, rather
+        than refused (drivine-cypher-spec#919). Asked on a schema connection of its own, of the same database and user
+        as the manager's statements (see OracleConnection.calls_casing): a session found to call them is remembered.
+        """
+        without = getattr(self.backend, "without_casing", None)
+        if without is None or self._casing_callable:
+            return None
+        try:
+            executor = self._schema_executor()
+        except DrivineError:
+            # No connection of its own to ask on: written to call them, as drivine4j writes it.
+            return None
+        self._casing_callable = executor.casing_stored()
+        return None if self._casing_callable else without()
 
     def _rendered(
         self,
@@ -801,13 +843,21 @@ class StatelessGraphObjectManager:
         """
         A load's query written for the store. A `where` the caller wrote is read as the store reads it (see the
         backend's `written`), and joined to what the query's terms write, such as a keyset. `indexed` is what
-        conditions may be read through (see `_filter_indexes`).
+        conditions may be read through (see `_filter_indexes`). Its terms are written with the casing written out where
+        they call the Oracle graph's functions of casing and the session may not (see `_casing`).
         """
         _checked(query.depth)
         conditions = None if where is None or isinstance(where, str) else where
         rendered = self.backend.render_query(
             dataclasses.replace(query, where=conditions), target_, self._labels, indexed
         )
+        if calls_casing(rendered.where, rendered.order_by):
+            # Written again with the casing written out where the session may not call its functions: see `_casing`.
+            inline = self._casing()
+            if inline is not None:
+                rendered = inline.render_query(
+                    dataclasses.replace(query, where=conditions), target_, self._labels, indexed
+                )
         if not isinstance(where, str):
             return dataclasses.replace(rendered, bindings={**(bindings or {}), **rendered.bindings})
         where = self.backend.written(where, bindings) if where else where

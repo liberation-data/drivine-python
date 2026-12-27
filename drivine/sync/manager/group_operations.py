@@ -40,11 +40,14 @@ class GroupOperations:
         backend: GraphBackend,
         lookups: Callable[[FragmentModel, Any], Any] | None = None,
         used: Callable[[FragmentModel], None] | None = None,
+        casing: Callable[[], GraphBackend | None] | None = None,
     ) -> None:
         """
         `lookups` gives a condition with its case-insensitive comparisons of the source's `CaseInsensitive` properties
         made comparisons with their lowercased copies, where every node is known to have them: see lower_copy_lookups.
         `used` is told of the source each read groups, used on the database (node_id_index_check, drivine4j#858).
+        `casing` gives the backend that writes the fragments with the casing written out, where they call the Oracle
+        graph's functions of casing and the session may not call them, and None where it may (drivine-cypher-spec#919).
         """
         self._registry = registry
         self._query = query
@@ -52,6 +55,7 @@ class GroupOperations:
         self._backend = backend
         self._lookups = lookups
         self._used: Callable[[FragmentModel], None] = used or _unused
+        self._casing = casing
 
     def load(
         self,
@@ -106,7 +110,13 @@ class GroupOperations:
             limit,
             skip,
         )
-        rows = self._query(self._backend.groups(model, query, targets, self._labels))
+        statement = self._backend.groups(model, query, targets, self._labels)
+        if statement.calls is not None and statement.calls.casing and self._casing is not None:
+            # Written again with the casing written out where the session may not call its functions.
+            inline = self._casing()
+            if inline is not None:
+                statement = inline.groups(model, query, targets, self._labels)
+        rows = self._query(statement)
         key_names = list(keys)
         aggregate_names = list(aggregates or {})
         readers = [_declared(model, it) for it in (aggregates or {}).values()]

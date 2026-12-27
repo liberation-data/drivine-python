@@ -43,14 +43,17 @@ class SqlViews(ABC):
     first_row = "FETCH FIRST 1 ROW ONLY"
     """What ends a query that reads its first row alone."""
 
-    def __init__(self, graph: SqlGraph, depth: Mapping[str, int] | None, store: SharedStore) -> None:
+    def __init__(
+        self, graph: SqlGraph, depth: Mapping[str, int] | None, store: SharedStore, casing_stored: bool = True
+    ) -> None:
         self.graph = graph
         self.depth = depth or {}
-        self.fragments = Fragments(store, graph.name)
+        self.fragments = Fragments(store, graph.name, casing_stored=casing_stored)
         """
         The shared module's fragments the views write (a path ordered by a hop's property): what they bind is to be
         bound beside the statement's own, and on Oracle what they ask of the statement written into it (see
-        oracle_fragments).
+        oracle_fragments). With `casing_stored` false they write the casing out, for an Oracle session that may not
+        call the graph's functions of casing (drivine-cypher-spec#919).
         """
         self._alias_count = 0
 

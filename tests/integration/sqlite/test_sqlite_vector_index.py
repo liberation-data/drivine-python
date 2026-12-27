@@ -90,6 +90,14 @@ async def test_a_node_of_another_size_or_none_is_left_out_of_the_side_table_and_
     assert await count(pm, table) == 3
 
 
+async def test_a_search_for_more_than_a_32_bit_count_gives_every_node(
+    gom: StatelessGraphObjectManager, pm: PersistenceManager
+):
+    await written(gom, pm)
+    found = await gom.load_nearest(Chunk, [1.0, 0.0, 0.0], top_k=2**40, search_k=2**41)
+    assert [it.value.id for it in found] == ["a", "c", "b"]
+
+
 async def test_a_search_in_a_transaction_catches_up_within_it(gom: StatelessGraphObjectManager, pm: PersistenceManager):
     table = await written(gom, pm)
     async with transaction(rollback=True):

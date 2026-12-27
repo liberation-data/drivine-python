@@ -27,7 +27,7 @@ returned, are what a search costs. An ordinary English query matches most of a c
 INDEX_LIMIT_CEILING = 2_147_483_647
 """
 The most hits a full-text search asks its index for, however large its limit: drivine4j's, a Java int, and the most the
-shared module's search is asked for.
+shared module's search is asked for, a vector search on SQLite too.
 """
 
 

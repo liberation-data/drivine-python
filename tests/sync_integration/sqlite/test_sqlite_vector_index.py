@@ -92,6 +92,14 @@ def test_a_node_of_another_size_or_none_is_left_out_of_the_side_table_and_the_se
     assert count(pm, table) == 3
 
 
+def test_a_search_for_more_than_a_32_bit_count_gives_every_node(
+    gom: StatelessGraphObjectManager, pm: PersistenceManager
+):
+    written(gom, pm)
+    found = gom.load_nearest(Chunk, [1.0, 0.0, 0.0], top_k=2**40, search_k=2**41)
+    assert [it.value.id for it in found] == ["a", "c", "b"]
+
+
 def test_a_search_in_a_transaction_catches_up_within_it(gom: StatelessGraphObjectManager, pm: PersistenceManager):
     table = written(gom, pm)
     with transaction(rollback=True):

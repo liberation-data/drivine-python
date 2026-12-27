@@ -72,12 +72,12 @@ def catalog_made(store: SharedStore, graph: str) -> str:
 def records(store: SharedStore, graph: str) -> str:
     """
     The query of every record of a vector index in the graph's catalog, each a JSON object `item` of its `label`,
-    `properties`, `name` and `details`, as the schema listing writes it, without the listing's test that its object is
-    there. On Oracle a record of the kind this library wrote before drivine4j's is read too (see `recorded_as`).
-    `properties` and `details` are given as their JSON text, which `entries` reads, with no JSON function of the
-    store's, which would fail every record's read over one that isn't JSON. The details are read exactly: each store's
-    row reader would read a size as a float, so that `3.0000000000000000001` would be taken as 3, where drivine4j
-    refuses it.
+    `properties`, `name` and `details` (on Oracle, a row of those columns), as the schema listing writes it, without
+    the listing's test that its object is there. On Oracle a record of the kind this library wrote before drivine4j's
+    is read too (see `recorded_as`). `properties` and `details` are given as their JSON text, which `entries` reads,
+    with no JSON function of the store's, which would fail every record's read over one that isn't JSON. The details
+    are read exactly: each store's row reader would read a size as a float, so that `3.0000000000000000001` would be
+    taken as 3, where drivine4j refuses it.
     """
     catalog = f"{graph}_schema"
     kind = sql_text(CATALOG_KINDS["VECTOR"])
@@ -89,9 +89,11 @@ def records(store: SharedStore, graph: str) -> str:
         )
     if store == "ORACLE":
         kinds = ", ".join(sql_text(it) for it in recorded_as("VECTOR"))
+        # Each its own column, as drivine4j reads them: inside a JSON_OBJECT the details' text is read as JSON again,
+        # and the driver reads its size as a float.
         return (
-            "SELECT JSON_OBJECT('label' VALUE c.label, 'properties' VALUE c.properties, 'name' VALUE c.name, "
-            "'details' VALUE JSON_SERIALIZE(c.details RETURNING CLOB) RETURNING JSON) AS \"item\" "
+            'SELECT c.label AS "label", c.properties AS "properties", c.name AS "name", '
+            'JSON_SERIALIZE(c.details RETURNING CLOB) AS "details" '
             f"FROM {catalog} c WHERE c.kind IN ({kinds}) "
             "ORDER BY c.label, c.properties"
         )
@@ -201,12 +203,12 @@ def _entry(item: Mapping[str, Any]) -> VectorIndexEntry | None:
     if not isinstance(label, str) or not isinstance(properties, list):
         return None
     listed = cast(list[Any], properties)
-    if len(listed) != 1 or dimensions is None or dimensions < 1:
+    if len(listed) != 1 or not isinstance(listed[0], str) or dimensions is None or dimensions < 1:
         return None
     if similarity is not None:
         table = item.get("table")
         return VectorIndexEntry(
-            label, str(listed[0]), dimensions, similarity, table=table if isinstance(table, str) else None
+            label, listed[0], dimensions, similarity, table=table if isinstance(table, str) else None
         )
     return None
 

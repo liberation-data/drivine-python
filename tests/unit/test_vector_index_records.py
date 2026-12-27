@@ -567,3 +567,98 @@ def test_sqlite_compiles_a_search_knowing_the_vector_indexes_it_is_given() -> No
     assert "drivine_similarity" in statement
     with pytest.raises(DrivineError, match="does not exist"):
         sqlite_connection._compiled(spec, "g")
+
+
+# drivine4j's decision table (liberation-data/drivine4j#1032, VectorIndexesTest "a record's properties and details are
+# read by one rule for every store"), row for row: a record's details, its properties, and what it is given as (size,
+# similarity, aliases), or None where it is left out, still holding its name (liberation-data/drivine-python#681).
+DRIVINE4J_RECORDS: list[tuple[str | None, str | None, tuple[int, str, list[str]] | None]] = [
+    ('{"dimensions": 3, "similarity": "COSINE"}', '["embedding"]', (3, "COSINE", [])),
+    ('{"dimensions": 3, "similarity": "EUCLIDEAN"}', '["embedding"]', (3, "EUCLIDEAN", [])),
+    ('{"dimensions": 3}', '["embedding"]', (3, "COSINE", [])),
+    ('{"dimensions": 3, "similarity": null}', '["embedding"]', (3, "COSINE", [])),
+    ('{"dimensions": 3, "similarity": ""}', '["embedding"]', None),
+    ('{"dimensions": 3, "similarity": " "}', '["embedding"]', None),
+    ('{"dimensions": 3, "similarity": "cosine"}', '["embedding"]', None),
+    ('{"dimensions": 3, "similarity": " COSINE"}', '["embedding"]', None),
+    ('{"dimensions": 3, "similarity": "DOT"}', '["embedding"]', None),
+    ('{"dimensions": 3, "similarity": 1}', '["embedding"]', None),
+    ('{"dimensions": 3, "similarity": true}', '["embedding"]', None),
+    ('{"dimensions": 3, "similarity": ["COSINE"]}', '["embedding"]', None),
+    ('{"dimensions": 3, "similarity": {"name": "COSINE"}}', '["embedding"]', None),
+    ('{"dimensions": 3.0}', '["embedding"]', (3, "COSINE", [])),
+    ('{"dimensions": 3e0}', '["embedding"]', (3, "COSINE", [])),
+    ('{"dimensions": 2147483647}', '["embedding"]', (2147483647, "COSINE", [])),
+    ('{"dimensions": "3"}', '["embedding"]', (3, "COSINE", [])),
+    ('{"dimensions": " 3 "}', '["embedding"]', (3, "COSINE", [])),
+    ('{"dimensions": "3.0"}', '["embedding"]', (3, "COSINE", [])),
+    ('{"dimensions": 1e2}', '["embedding"]', (100, "COSINE", [])),
+    ('{"dimensions": "1e2"}', '["embedding"]', (100, "COSINE", [])),
+    ('{"dimensions": "+3"}', '["embedding"]', (3, "COSINE", [])),
+    ('{"dimensions": ".5e1"}', '["embedding"]', (5, "COSINE", [])),
+    ('{"dimensions": "3."}', '["embedding"]', (3, "COSINE", [])),
+    ('{"dimensions": 3.5}', '["embedding"]', None),
+    ('{"dimensions": 3.0000000000000000001}', '["embedding"]', None),
+    ('{"dimensions": "3.0000000000000000001"}', '["embedding"]', None),
+    ('{"dimensions": 2147483648}', '["embedding"]', None),
+    ('{"dimensions": 1e1000000}', '["embedding"]', None),
+    ('{"dimensions": 0}', '["embedding"]', None),
+    ('{"dimensions": -3}', '["embedding"]', None),
+    ('{"dimensions": "3.5"}', '["embedding"]', None),
+    ('{"dimensions": "three"}', '["embedding"]', None),
+    ('{"dimensions": "0x10"}', '["embedding"]', None),
+    ('{"dimensions": "3 3"}', '["embedding"]', None),
+    ('{"dimensions": "٣"}', '["embedding"]', None),
+    ('{"dimensions": "-3"}', '["embedding"]', None),
+    ('{"dimensions": "0"}', '["embedding"]', None),
+    ('{"dimensions": ""}', '["embedding"]', None),
+    ('{"dimensions": true}', '["embedding"]', None),
+    ('{"dimensions": false}', '["embedding"]', None),
+    ('{"dimensions": null}', '["embedding"]', None),
+    ('{"dimensions": [3]}', '["embedding"]', None),
+    ('{"dimensions": {"n": 3}}', '["embedding"]', None),
+    ('{"similarity": "COSINE"}', '["embedding"]', None),
+    (
+        '{"dimensions": 3, "aliases": ["a", " ", "", 1, null, true, ["b"], {"c": "d"}, "e"]}',
+        '["embedding"]',
+        (3, "COSINE", ["a", "e"]),
+    ),
+    ('{"dimensions": 3, "aliases": {"x": "a"}}', '["embedding"]', (3, "COSINE", [])),
+    ('{"dimensions": 3, "aliases": "a"}', '["embedding"]', (3, "COSINE", [])),
+    ('{"dimensions": 3, "aliases": null}', '["embedding"]', (3, "COSINE", [])),
+    ('{"dimensions": 3, "aliases": "[\\"a\\"]"}', '["embedding"]', (3, "COSINE", [])),
+    ("not json", '["embedding"]', None),
+    ("", '["embedding"]', None),
+    (None, '["embedding"]', None),
+    ("null", '["embedding"]', None),
+    ("3", '["embedding"]', None),
+    ('[{"dimensions": 3}]', '["embedding"]', None),
+    ('{"dimensions": 3} and more', '["embedding"]', None),
+    ('{"dimensions": 3, "dimensions": 4}', '["embedding"]', (4, "COSINE", [])),
+    ('{"dimensions": 3}', '["a", "b"]', None),
+    ('{"dimensions": 3}', "[]", None),
+    ('{"dimensions": 3}', "[1]", None),
+    ('{"dimensions": 3}', "[null]", None),
+    ('{"dimensions": 3}', '"embedding"', None),
+    ('{"dimensions": 3}', "embedding", None),
+    ('{"dimensions": 3}', '{"p": "embedding"}', None),
+    ('{"dimensions": 3}', None, None),
+]
+
+
+@pytest.mark.parametrize(("details", "properties", "expected"), DRIVINE4J_RECORDS)
+def test_a_records_properties_and_details_are_read_as_drivine4j_reads_them(
+    details: str | None, properties: str | None, expected: tuple[int, str, list[str]] | None
+) -> None:
+    taken = {"label": "X", "properties": properties, "name": "x_vec", "details": details}
+    found = records.entries([taken, item(name="good_vec", aliases=["x_vec"])])
+    given = [it for it in found if it.label == "X"]
+    if expected is None:
+        assert given == []
+        assert [it.name for it in found] == ["good_vec"]
+    else:
+        dimensions, similarity, aliases = expected
+        assert given == [
+            VectorIndexEntry("X", "embedding", dimensions, similarity, name)  # pyright: ignore[reportArgumentType]
+            for name in ["x_vec", *aliases]
+        ]

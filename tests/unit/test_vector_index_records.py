@@ -735,7 +735,12 @@ def test_an_alias_of_the_modules_whitespace_is_blank_and_one_of_another_code_poi
 def test_a_name_of_the_modules_whitespace_is_none_and_one_of_another_code_point_is_its_name() -> None:
     blank = item(name="\x1f")
     other = {**item(name="\ufeff"), "label": "Other"}
-    assert [(it.label, it.name) for it in records.entries([blank, other])] == [("Chunk", None), ("Other", "\ufeff")]
+    nel = {**item(name="\x85"), "label": "Nel"}
+    assert [(it.label, it.name) for it in records.entries([blank, other, nel])] == [
+        ("Chunk", None),
+        ("Other", "\ufeff"),
+        ("Nel", "\x85"),
+    ]
 
 
 @pytest.mark.parametrize(

@@ -30,8 +30,9 @@ class OracleSearch:
     query the core of Lucene's syntax: Oracle Text scores through the index, each property's score added, and sees only
     what has been committed; without one, each term is counted as a whole word and the counts scored by BM25, as Neo4j's
     index scores them. Either is scaled by the best hit. A hit's row is the root's of a read of the query DSL, `n_`,
-    which its `where` reads, joined back by the keys Oracle keeps (`same_key`), with the hints the DSL's fragments in it
-    ask for (see oracle_fragments).
+    which its `where` reads: a vector search's candidates are node rows already, and a full-text search's are joined
+    back by the keys Oracle keeps (`same_key`); each with the hints the DSL's fragments in it ask for (see
+    oracle_fragments).
     """
 
     def __init__(self, graph: OracleGraph, casing_stored: bool = True) -> None:

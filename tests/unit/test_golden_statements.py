@@ -716,26 +716,7 @@ def test_writes_what_typescript_writes_for_sqlite():
     expect_golden("SQLITE", {**sqlite_statements(), **schema(schema_grammar_for(DatabaseType.SQLITE, SqliteGraph()))})
 
 
-_NEAREST = (
-    "Planned by the shared module's vector request until TypeScript's golden is (drivine#1013, drivine-python#683)."
-)
-
-HELD: dict[str, dict[str, str]] = {
-    "ORACLE": {
-        "Person.nearest": _NEAREST,
-        "Person.nearest.filtered": _NEAREST,
-        "Person.nearest.filtered.sized": _NEAREST,
-        "Person.nearest.indexed": _NEAREST,
-        "Person.nearest.sized": _NEAREST,
-        "PersonCareer.nearest": _NEAREST,
-    },
-    "POSTGRES": {
-        "Person.nearest": _NEAREST,
-        "Person.nearest.filtered": _NEAREST,
-        "Person.nearest.indexed": _NEAREST,
-        "PersonCareer.nearest": _NEAREST,
-    },
-}
+HELD: dict[str, dict[str, str]] = {}
 """
 What of a store's goldens differs here until a later change of this library's lands, by name: each is checked to
 differ, or to be written here alone, so its hold is taken off as soon as it no longer does.

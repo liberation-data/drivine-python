@@ -49,7 +49,7 @@ class OracleSearch:
         """
         made = VectorIndexFound(dimensions=search.dimensions) if search.table is not None else None
         plan = planned("ORACLE", self.graph.name, target, replace(search, index=made))
-        statement = self._scored(
+        statement = self._ranked(
             target, plan.statement, search.where, search.threshold, search.limit, search.depth, plan.parameters
         )
         return replace(statement, vector_parameter=plan.vector)
@@ -66,6 +66,48 @@ class OracleSearch:
         return self._scored(
             target, ranked.statement, search.where, search.threshold, search.limit, search.depth, ranked.parameters
         )
+
+    def _ranked(
+        self,
+        target: TargetModel,
+        candidates: str,
+        where: str | None,
+        threshold: bool,
+        limit: int | None,
+        depth: Mapping[str, int],
+        bindings: Mapping[str, Any],
+    ) -> GraphStatement:
+        """
+        The hits of candidates that are node rows already, `nid`, `labels`, `props`, `stamp` and `score`, as the
+        module's vector search gives them, of the root's labels: read as the root's row, `n_`, without the node table
+        again (see SqliteSearch._ranked).
+        """
+        views = OracleViews(self.graph, depth, self.casing_stored)
+        row = FRAGMENT_ROOT_ROW
+        filters = [
+            *(views.requirements(target, row) if isinstance(target, GraphViewModel) else []),
+            *([f"{row}.score >= $_threshold"] if threshold else []),
+            *([f"({where})"] if where else []),
+        ]
+        value = views.document(target, row) if isinstance(target, GraphViewModel) else node_document(row)
+        text, calls = called(
+            hinted(
+                "\n".join(
+                    [
+                        f"SELECT JSON_OBJECT('value' VALUE {value}, 'score' VALUE {row}.score RETURNING JSON) "
+                        'AS "result"',
+                        f"FROM ({candidates}) {row}",
+                        *([f"WHERE {' AND '.join(filters)}"] if filters else []),
+                        f"ORDER BY {row}.score DESC, {row}.nid",
+                        *([f"FETCH FIRST {limit} ROWS ONLY"] if limit is not None else []),
+                    ]
+                ),
+                views.fragments.hints,
+            ),
+            self.graph.name,
+            views.fragments,
+        )
+        return GraphStatement(text, {**bindings, **views.fragments.parameters}, calls=calls)
 
     def _scored(
         self,

@@ -45,7 +45,7 @@ class PostgresSearch:
         """
         made = VectorIndexFound(dimensions=int(search.table)) if search.table is not None else None
         plan = planned("POSTGRES", self.graph.name, target, replace(search, index=made))
-        statement = self._scored(
+        statement = self._ranked(
             target, plan.statement, search.where, search.threshold, search.limit, search.depth, plan.parameters
         )
         return replace(statement, vector_parameter=plan.vector)
@@ -93,6 +93,41 @@ class PostgresSearch:
                 ]
             ),
             {**(bindings or {}), **views.fragments.parameters},
+        )
+
+    def _ranked(
+        self,
+        target: TargetModel,
+        candidates: str,
+        where: str | None,
+        threshold: bool,
+        limit: int | None,
+        depth: Mapping[str, int],
+        bindings: Mapping[str, Any],
+    ) -> GraphStatement:
+        """
+        The hits of candidates that are node rows already, `nid`, `labels`, `props`, `stamp` and `score`, as the
+        module's vector search gives them, of the root's labels: read as the root's row, `n_`, without the node table
+        again (see SqliteSearch._ranked).
+        """
+        views = PostgresViews(self.graph, depth)
+        filters = [
+            *(views.requirements(target, ROW) if isinstance(target, GraphViewModel) else []),
+            *([f"{ROW}.score >= $_threshold"] if threshold else []),
+            *([f"({where})"] if where else []),
+        ]
+        value = views.document(target, ROW) if isinstance(target, GraphViewModel) else node_document(ROW)
+        return GraphStatement(
+            "\n".join(
+                [
+                    f"SELECT jsonb_build_object('value', {value}, 'score', {ROW}.score) AS \"result\"",
+                    f"FROM ({candidates}) {ROW}",
+                    *([f"WHERE {' AND '.join(filters)}"] if filters else []),
+                    f"ORDER BY {ROW}.score DESC, {ROW}.nid",
+                    *([f"FETCH FIRST {limit} ROWS ONLY"] if limit is not None else []),
+                ]
+            ),
+            {**bindings, **views.fragments.parameters},
         )
 
 

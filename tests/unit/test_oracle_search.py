@@ -55,7 +55,8 @@ def test_searches_the_graphs_own_property_graph_tables_and_a_partitions_index():
     # The SQL property graph the store's DDL names after the graph, holding only the partition's nodes.
     assert "FROM GRAPH_TABLE (other\n" in exact.text
     assert """',"Hot","') > 0""" in exact.text
-    assert "JOIN other_node n_" in exact.text
+    assert "JOIN other_node n_" not in exact.text
+    assert exact.text.endswith(") n_\nORDER BY n_.score DESC, n_.nid")
     indexed = other.nearest(
         note, NearestSearch("Hot", "embedding", "COSINE", 5, table="any", dimensions=3, partition_label="Hot")
     )

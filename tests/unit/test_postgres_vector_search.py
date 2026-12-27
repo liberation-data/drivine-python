@@ -29,9 +29,10 @@ def test_the_modules_candidates_are_filtered_and_trimmed_here_and_the_vector_is_
     widened = NearestSearch("Doc", "embedding", "COSINE", 20, "n_.nid > 0", True, 4, dimensions=3)
     plan = planned("POSTGRES", BACKEND.graph.name, DOC, widened)
     statement = BACKEND.nearest(DOC, widened)
-    assert f"FROM ({plan.statement}) s JOIN drivine_node n_ ON n_.nid = s.nid\n" in statement.text
-    assert "s.score >= $_threshold AND (n_.nid > 0)\n" in statement.text
-    assert statement.text.endswith("ORDER BY s.score DESC, n_.nid\nFETCH FIRST 4 ROWS ONLY")
+    # The module's candidates are node rows already: read as the root's row, without the node table again.
+    assert f"FROM ({plan.statement}) n_\n" in statement.text
+    assert "n_.score >= $_threshold AND (n_.nid > 0)\n" in statement.text
+    assert statement.text.endswith("ORDER BY n_.score DESC, n_.nid\nFETCH FIRST 4 ROWS ONLY")
     assert statement.vector_parameter == plan.vector
     assert statement.bindings == plan.parameters
     assert json.loads(plan.request)["vector"]["topK"] == 4

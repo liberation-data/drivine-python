@@ -134,12 +134,15 @@ def load(file: str) -> CypherSpec:
 
 def expanded(value: Any) -> Any:
     """
-    The value with each `{$repeat: text, times: n}` in it written out, the text repeated n times, and each `{$float:
-    "NaN"}`, `{$float: "Infinity"}` and `{$float: "-Infinity"}` the float it names.
+    The value with each `{$repeat: text, times: n}` in it written out, the text repeated n times, each `{$float:
+    "NaN"}`, `{$float: "Infinity"}` and `{$float: "-Infinity"}` the float it names, and each `{$blob: "<hexadecimal>"}`
+    the bytes it writes, a SQLite BLOB, as a packed embedding is (liberation-data/drivine-cypher-spec#834).
     """
     if isinstance(value, Mapping):
         if set(value) == {"$repeat", "times"}:  # pyright: ignore[reportUnknownArgumentType]
             return str(value["$repeat"]) * int(value["times"])
+        if set(value) == {"$blob"}:  # pyright: ignore[reportUnknownArgumentType]
+            return bytes.fromhex(str(value["$blob"]))
         if set(value) == {"$float"}:  # pyright: ignore[reportUnknownArgumentType]
             return float(str(value["$float"]))
         return {key: expanded(it) for key, it in value.items()}  # pyright: ignore[reportUnknownVariableType]
@@ -157,6 +160,9 @@ def canonical(value: Any, step: Step, sort: bool | None = None) -> Any:
         return ("bool", value)
     if isinstance(value, int):
         return ("int", value)
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        # A BLOB is its bytes, which no text or list is equal to.
+        return ("blob", bytes(value).hex())
     if isinstance(value, float):
         # NaN in the rows is the same as NaN there, though it is equal to nothing.
         return ("float", "NaN") if math.isnan(value) else ("float", value)

@@ -19,14 +19,14 @@ from __future__ import annotations
 import dataclasses
 import json
 import logging
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any, cast
 
 from drivine.backend.oracle.oracle_schema_grammar import recorded_as
 from drivine.backend.postgres.postgres_statement import value_of
-from drivine.backend.sql.sql_catalog import CATALOG_KINDS, aliases_in
+from drivine.backend.sql.sql_catalog import ALIASES, CATALOG_KINDS
 from drivine.backend.sql.sql_graph import sql_text
-from drivine.backend.sqlite.sqlite_graph import JSON_ROWS
+from drivine.backend.sqlite.sqlite_graph import JSON_ROWS, side_table
 from drivine.cypher.shared_compiler import SharedStore, VectorIndexEntry
 
 logger = logging.getLogger("drivine.connection")
@@ -86,10 +86,13 @@ def records(store: SharedStore, graph: str) -> str:
             f"'details' VALUE c.details RETURNING JSON) AS \"item\" FROM {catalog} c WHERE c.kind IN ({kinds}) "
             "ORDER BY c.label, c.properties"
         )
+    # On SQLite, the side table of packed embeddings the record names, where it and its queue are there: one dropped by
+    # hand is searched through each node's JSON, as an index of form 2 is (liberation-data/drivine-cypher-spec#834).
     return (
         f"{JSON_ROWS}\n"
         "SELECT json_object('label', c.label, 'properties', json(c.properties), 'name', c.name, "
-        f"'details', json(c.details)) AS \"item\" FROM {catalog} c WHERE c.kind = {kind} ORDER BY c.label, c.properties"
+        f"'details', json(c.details), 'table', {side_table('c')}) AS \"item\" FROM {catalog} c WHERE c.kind = {kind} "
+        "ORDER BY c.label, c.properties"
     )
 
 
@@ -107,23 +110,75 @@ def entries(rows: Iterable[Any]) -> tuple[VectorIndexEntry, ...]:
     none is given without a name, which the module finds as `<label>_<property>_vector`. A record the module can't take
     (not over one property, or without a whole number of dimensions or a similarity it knows) is left out, so the
     index is refused as one not made, rather than failing every search of the graph.
+
+    Each name is given once, with its own record's side table: a record's own name before another record's alias of
+    it, and otherwise the first record's. The module searches the first index of a name, and `vectorTables` is keyed by
+    name, so a name given twice could search one index's side table filtered by the other's label, leaving its nodes
+    out (liberation-data/drivine-python#677, drivine#980). A record left out still owns its name, so no other record's
+    alias of it is given, and a search of it is refused.
     """
-    found: list[VectorIndexEntry] = []
+    records: list[tuple[VectorIndexEntry, str | None, Sequence[str]]] = []
+    owned: set[str] = set()
     for row in rows:
         item = _document(value_of(row))
         record = cast(Mapping[str, Any], item) if isinstance(item, Mapping) else None
+        if record is not None and (own := _own_name(record)) is not None:
+            owned.add(own)
         entry = _entry(record) if record is not None else None
         if record is None or entry is None:
             logger.debug("A vector index record the compiler can't take is left out: %s", row)
             continue
-        name = record.get("name")
-        aliases = aliases_in(_document(record.get("details")))
-        names = list(dict.fromkeys([*([str(name)] if name is not None else []), *aliases]))
-        if names:
-            found.extend(dataclasses.replace(entry, name=it) for it in names)
-        else:
-            found.append(entry)
-    return tuple(dict.fromkeys(found))
+        records.append((entry, _named(record), _aliases(record)))
+    given: set[str] = set()
+    found: list[VectorIndexEntry] = []
+    for entry, name, aliases in records:
+        own = name if name is not None else entry.effective_name()
+        if own not in given:
+            given.add(own)
+            found.append(dataclasses.replace(entry, name=name))
+        for alias in aliases:
+            if alias not in owned and alias not in given:
+                given.add(alias)
+                found.append(dataclasses.replace(entry, name=alias))
+    return tuple(found)
+
+
+def _named(item: Mapping[str, Any]) -> str | None:
+    """
+    The record's own name, None where it names none or only blanks: the module refuses a name of only whitespace, which
+    would fail every vector search of the graph, so a blank name is read as none, as drivine4j reads it
+    (liberation-data/drivine-cypher-spec#991).
+    """
+    name = item.get("name")
+    return str(name) if name is not None and str(name).strip() else None
+
+
+def _aliases(item: Mapping[str, Any]) -> list[str]:
+    """
+    The record's aliases, but for one that isn't text or is only blanks: such a one names no index, as drivine4j reads
+    it, where the module would refuse a blank one for every search of the graph
+    (liberation-data/drivine-cypher-spec#991).
+    """
+    given: Any = _document(item.get("details"))
+    details: Mapping[str, Any] = cast(Mapping[str, Any], given) if isinstance(given, Mapping) else {}
+    held: Any = details.get(ALIASES)
+    listed = cast(list[Any], held) if isinstance(held, list) else []
+    return [it for it in listed if isinstance(it, str) and it.strip()]
+
+
+def _own_name(item: Mapping[str, Any]) -> str | None:
+    """
+    The name the record's index owns, its own or `<label>_<property>_vector`, whether or not the module can take it: a
+    record left out still owns its name, so a search of it is refused rather than run on another's index by an alias.
+    """
+    name = _named(item)
+    if name is not None:
+        return name
+    properties: Any = _document(item.get("properties"))
+    label = item.get("label")
+    if isinstance(label, str) and isinstance(properties, list) and len(cast(list[Any], properties)) == 1:
+        return f"{label}_{cast(list[Any], properties)[0]}_vector"
+    return None
 
 
 def _entry(item: Mapping[str, Any]) -> VectorIndexEntry | None:
@@ -140,7 +195,10 @@ def _entry(item: Mapping[str, Any]) -> VectorIndexEntry | None:
     if len(listed) != 1 or dimensions is None or dimensions < 1:
         return None
     if similarity == "COSINE" or similarity == "EUCLIDEAN":
-        return VectorIndexEntry(label, str(listed[0]), dimensions, similarity)
+        table = item.get("table")
+        return VectorIndexEntry(
+            label, str(listed[0]), dimensions, similarity, table=table if isinstance(table, str) else None
+        )
     return None
 
 

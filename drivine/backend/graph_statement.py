@@ -27,17 +27,20 @@ class StoredFunctionCalls:
 @dataclass(frozen=True)
 class FullTextCatchUp:
     """
-    How a SQLite full-text search that reads its index's FTS5 table brings the table up to date first, as the shared
-    module plans it (liberation-data/drivine-cypher-spec#834, SearchPlan): the connection runs `behind`, a read, and
+    How a SQLite search that reads its index's table, a full-text index's FTS5 table or a vector index's side table of
+    packed embeddings, brings the table up to date first, as the shared module plans it
+    (liberation-data/drivine-cypher-spec#834, SearchPlan, VectorSearchPlan): the connection runs `behind`, a read, and
     only where it gives 1 runs `statements`, then the search, all three in one snapshot of the file. Where `statements`
     can't write, on a file the connection can't write, one another connection keeps locked, or one written since the
-    snapshot began, it runs `without()` in their place, in the same snapshot: the same search planned with no FTS5
-    table, which reads no part of the index, slower and never stale (see SqliteSession.searched).
+    snapshot began, it runs `without()` in their place, in the same snapshot: the same search planned with no such
+    table, which reads no part of the index, slower and never stale (see SqliteSession.searched). A vector search has no
+    `without`: it is run as it is, as it reads each node the queue holds from its JSON beside the table, so it is right
+    however far behind the table is.
     """
 
     behind: str
     statements: tuple[str, ...]
-    without: Callable[[], GraphStatement] = field(compare=False)
+    without: Callable[[], GraphStatement] | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True)
@@ -51,7 +54,14 @@ class GraphStatement:
     calls: StoredFunctionCalls | None = field(default=None, kw_only=True)
     """The stored functions it calls, on Oracle, where it calls any."""
     catch_up: FullTextCatchUp | None = field(default=None, kw_only=True)
-    """What a SQLite full-text search runs first to catch its FTS5 table up, where it reads one."""
+    """
+    What a SQLite search runs first to catch its index's table up, where it reads one: a full-text index's FTS5 table,
+    or a vector index's side table of packed embeddings.
+    """
+    vector_parameter: str = field(default="_vector", kw_only=True)
+    """
+    What a vector search binds its query vector under: `_vector`, or on SQLite the name the module's plan gives it.
+    """
     casing_inline: str | None = field(default=None, kw_only=True)
     """
     The statement as written for a session that may not call the Oracle graph's functions of casing, which `text`

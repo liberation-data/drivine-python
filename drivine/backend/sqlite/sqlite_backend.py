@@ -9,7 +9,7 @@ from drivine.backend.fragment_group import FragmentGroup
 from drivine.backend.graph_statement import GraphStatement
 from drivine.backend.matched_node import MatchedNode
 from drivine.backend.matching_search import FullTextIndexLookup, MatchingSearch
-from drivine.backend.nearest_search import NearestSearch
+from drivine.backend.nearest_search import NearestSearch, VectorIndexLookup
 from drivine.backend.page import Page
 from drivine.backend.postgres.postgres_save_builder import PostgresSaveBuilder
 from drivine.backend.postgres.postgres_statement import PostgresStatement
@@ -20,6 +20,7 @@ from drivine.backend.sql.fragment_query_renderer import FragmentQueryRenderer, r
 from drivine.backend.sql.fragments import FRAGMENT_ROOT_ROW, Fragments
 from drivine.backend.sql.node_ids import has_id
 from drivine.backend.sql.sql_cascade import beyond_count, kept_targets
+from drivine.backend.sql.sql_catalog import CATALOG_KINDS, catalog_properties
 from drivine.backend.sql.sql_graph import sql_text
 from drivine.backend.sql.sql_json import to_json
 from drivine.backend.sql.value_layout import write
@@ -30,6 +31,7 @@ from drivine.backend.sqlite.sqlite_graph import (
     SqliteGraph,
     has_labels,
     node_document,
+    side_table,
     text,
     text_of,
 )
@@ -37,7 +39,7 @@ from drivine.backend.sqlite.sqlite_groups import SqliteGroups
 from drivine.backend.sqlite.sqlite_search import SqliteSearch
 from drivine.backend.sqlite.sqlite_views import SqliteViews
 from drivine.backend.store_statements import StampAndMarker
-from drivine.cypher.shared_compiler import SearchIndex, full_text_index_lookup
+from drivine.cypher.shared_compiler import SearchIndex, VectorIndexFound, full_text_index_lookup
 from drivine.drivine_error import DrivineError
 from drivine.dsl.query import Query
 from drivine.dsl.rendered_query import RenderedQuery
@@ -73,9 +75,9 @@ class SqliteBackend:
 
     A save, a patch and a relationship are the plan of steps Postgres carries out (see PostgresSaveBuilder and
     PostgresWrites), carried out by the function Drivine registers on each connection (see sqlite_functions). A delete
-    that counts selects what it deletes and hands it to another. A vector search measures every node it may find, as
-    SQLite has no vector index; a full-text search reads its index's FTS5 table where the shared module made one,
-    caught up first (see SqliteSearch.matching), and every node of the label where it didn't.
+    that counts selects what it deletes and hands it to another. A vector search reads its index's side table of packed
+    embeddings, and a full-text search its index's FTS5 table, where the shared module made one, caught up first (see
+    SqliteSearch.nearest and SqliteSearch.matching), and every node of the label where it didn't.
 
     The store is made by the connection provider, on its first connection (see GraphTables).
     """
@@ -250,6 +252,21 @@ class SqliteBackend:
 
     def nearest(self, target: TargetModel, search: NearestSearch) -> GraphStatement:
         return PostgresStatement.of(SqliteSearch(self.graph).nearest(target, search))
+
+    def vector_index(self, label: str, property: str) -> VectorIndexLookup:
+        """
+        What the catalog records of the vector index over the label's property: the size it was made for, and its side
+        table of packed embeddings where the record names one and the table and its queue are there. An index made by an
+        earlier version is its record alone, and one whose table was dropped by hand is searched as one, through each
+        node's JSON (liberation-data/drivine-cypher-spec#834). No row where there is no index.
+        """
+        statement = PostgresStatement(
+            "SELECT CAST(c.details ->> '$.dimensions' AS INTEGER) AS \"dimensions\", "
+            f'{side_table("c")} AS "table" FROM {self.graph.catalog} c '
+            "WHERE c.kind = $kind AND c.label = $label AND c.properties = $properties",
+            {"kind": CATALOG_KINDS["VECTOR"], "label": label, "properties": catalog_properties([property])},
+        )
+        return VectorIndexLookup(statement, _vector_index_found)
 
     def full_text_index(self, label: str, properties: Sequence[str]) -> FullTextIndexLookup | None:
         """
@@ -446,3 +463,11 @@ class SqliteBackend:
 def id_json(id: Any) -> str:
     """An id as the JSON text a node on SQLite holds it as, as a save writes it (see value_layout.write)."""
     return to_json(write(id, "sqlite"))
+
+
+def _vector_index_found(rows: Sequence[Any]) -> VectorIndexFound | None:
+    """The index a catalog row says is made, or None where there is no row."""
+    if not rows:
+        return None
+    row = rows[0]
+    return VectorIndexFound(row.get("dimensions"), row.get("table"))

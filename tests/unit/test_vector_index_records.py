@@ -108,6 +108,138 @@ def test_a_record_is_its_index_by_its_name_and_by_each_alias() -> None:
     )
 
 
+def test_a_sqlite_records_side_table_is_read_for_its_name_and_each_alias_and_given_as_vector_tables(
+    requests: Requests,
+) -> None:
+    named = {**item(aliases=["chunk_cos"]), "table": "g_v2_Chunkembedding_1a2b3c"}
+    unnamed = {**item(name=None, properties=["other"]), "table": "g_v2_Chunkother_4d5e6f"}
+    found = records.entries([{"item": named}, {"item": unnamed}, {"item": {**item(name="bare"), "table": None}}])
+    assert [(it.name, it.table) for it in found] == [
+        ("Chunk_embedding_vector", "g_v2_Chunkembedding_1a2b3c"),
+        ("chunk_cos", "g_v2_Chunkembedding_1a2b3c"),
+        (None, "g_v2_Chunkother_4d5e6f"),
+        ("bare", None),
+    ]
+    compiled = compile_cypher(SEARCH, {}, "SQLITE", "g", vector_indexes=found)
+    # Keyed by the name the module finds each index by, an unnamed one's `<label>_<property>_vector`; none for an index
+    # whose record names no table, which is searched through each node's JSON.
+    assert requests.sent[-1]["graph"]["vectorTables"] == {
+        "Chunk_embedding_vector": "g_v2_Chunkembedding_1a2b3c",
+        "chunk_cos": "g_v2_Chunkembedding_1a2b3c",
+        "Chunk_other_vector": "g_v2_Chunkother_4d5e6f",
+    }
+    assert "g_v2_Chunkembedding_1a2b3c" in compiled.sql
+    compile_cypher(SEARCH, {}, "SQLITE", "g", vector_indexes=[CHUNK_COS])
+    assert "vectorTables" not in requests.sent[-1]["graph"]
+
+
+def test_gives_a_name_once_a_records_own_before_anothers_alias_with_that_records_side_table(
+    requests: Requests,
+) -> None:
+    """
+    A DDL name given to one index (`Place_e_vector`, on Chunk) that another index later takes as its own (on Place) is
+    the other's: the module searches the first index of a name, and `vectorTables` is keyed by name, so given twice it
+    could read Place's side table filtered by Chunk's label (liberation-data/drivine-python#677). Two aliases alike are
+    the first record's.
+    """
+
+    def record(label: str, name: str, aliases: list[str], table: str) -> dict[str, Any]:
+        return {"item": {**item(name=name, properties=["e"], aliases=aliases), "label": label, "table": table}}
+
+    found = records.entries(
+        [
+            record("Chunk", "Chunk_e_vector", ["Place_e_vector", "shared"], "g_v2_Chunke_1a2b3c"),
+            record("Place", "Place_e_vector", ["shared"], "g_v2_Placee_4d5e6f"),
+        ]
+    )
+    assert [(it.name, it.label, it.table) for it in found] == [
+        ("Chunk_e_vector", "Chunk", "g_v2_Chunke_1a2b3c"),
+        ("shared", "Chunk", "g_v2_Chunke_1a2b3c"),
+        ("Place_e_vector", "Place", "g_v2_Placee_4d5e6f"),
+    ]
+    compiled = compile_cypher(
+        "CALL db.index.vector.queryNodes('Place_e_vector', 2, [1.0, 0.0, 0.0]) YIELD node RETURN node",
+        {},
+        "SQLITE",
+        "g",
+        vector_indexes=found,
+    )
+    assert requests.sent[-1]["graph"]["vectorTables"]["Place_e_vector"] == "g_v2_Placee_4d5e6f"
+    assert "g_v2_Placee_4d5e6f" in compiled.sql
+    assert "g_v2_Chunke_1a2b3c" not in compiled.sql
+
+
+def test_an_unnamed_records_name_is_its_own_before_anothers_alias() -> None:
+    found = records.entries(
+        [
+            {"item": item(name="chunk_cos", aliases=["Chunk_other_vector"])},
+            {"item": item(name=None, properties=["other"])},
+        ]
+    )
+    assert [(it.name, it.property) for it in found] == [("chunk_cos", "embedding"), (None, "other")]
+
+
+def test_a_name_owned_by_a_record_the_module_cant_take_is_no_others_alias() -> None:
+    """
+    The index named `doc_dot` is left out, so a search of it is refused as one not made, not run on the index another
+    record's DDL alias gave that name; an unnamed record left out keeps its `<label>_<property>_vector` alike.
+    """
+    found = records.entries(
+        [
+            {"item": item(aliases=["doc_dot", "Chunk_other_vector", "chunks"])},
+            {"item": item(name="doc_dot", similarity="DOT")},
+            {"item": item(name=None, properties=["other"], dimensions=0)},
+        ]
+    )
+    assert [it.name for it in found] == ["Chunk_embedding_vector", "chunks"]
+
+
+def test_a_blank_name_is_read_as_none_and_a_blank_alias_left_out_so_every_search_isnt_refused(
+    requests: Requests,
+) -> None:
+    """
+    The module refuses a name of only whitespace, failing every vector search of the graph: a blank own name is read
+    as none, so the index is found by `<label>_<property>_vector`, and a blank alias is left out
+    (liberation-data/drivine-cypher-spec#991).
+    """
+    found = records.entries(
+        [
+            {"item": {**item(name="  ", aliases=["", " ", "kept"]), "table": "g_v2_Chunkembedding_1a2b3c"}},
+            {"item": item(name="", properties=["other"])},
+        ]
+    )
+    assert [(it.name, it.property) for it in found] == [(None, "embedding"), ("kept", "embedding"), (None, "other")]
+    compiled = compile_cypher(
+        "CALL db.index.vector.queryNodes('Chunk_embedding_vector', 2, [1.0, 0.0, 0.0]) YIELD node RETURN node",
+        {},
+        "SQLITE",
+        "g",
+        vector_indexes=found,
+    )
+    assert requests.sent[-1]["graph"]["vectorTables"] == {
+        "Chunk_embedding_vector": "g_v2_Chunkembedding_1a2b3c",
+        "kept": "g_v2_Chunkembedding_1a2b3c",
+    }
+    assert "g_v2_Chunkembedding_1a2b3c" in compiled.sql
+
+
+def test_an_alias_that_isnt_text_is_left_out_rather_than_searched_by_its_printed_form() -> None:
+    """A null or a number among a record's aliases names no index, as drivine4j reads them, not 'None' or '5'."""
+    found = records.entries([item(name="chunks", aliases=[None, 5, "kept"])])  # type: ignore[list-item]
+    assert [it.name for it in found] == ["chunks", "kept"]
+
+
+def test_a_blank_named_records_default_name_is_its_own_before_anothers_alias_of_it() -> None:
+    """A record named only blanks still owns `<label>_<property>_vector`, though another's alias of it is first."""
+    found = records.entries(
+        [
+            {**item(name="other", aliases=["Chunk_embedding_vector"]), "table": "first"},
+            {**item(name=" "), "table": "own"},
+        ]
+    )
+    assert [(it.name, it.table) for it in found] == [("other", "first"), (None, "own")]
+
+
 @pytest.mark.parametrize("dimensions", [3, 3.0, "3", Decimal(3)])
 def test_reads_a_records_dimensions_as_a_whole_number_however_the_store_gives_it(dimensions: Any) -> None:
     (found,) = records.entries([item(dimensions=dimensions)])
@@ -172,7 +304,8 @@ def test_reads_every_record_of_a_vector_index_whether_or_not_its_object_is_there
     # The listing's test that the record's object is there: an HNSW index dropped by hand leaves its record searchable.
     assert "to_regclass" not in statement
     assert "user_indexes" not in statement
-    assert "sqlite_master" not in statement
+    # On SQLite the side table is looked for, but only to name it: a record whose table is gone is still read.
+    assert "sqlite_master" not in statement.split(" FROM g_schema c ")[1]
 
 
 class Catalog:

@@ -21,8 +21,17 @@ class PostgresStatement(GraphStatement):
 
     @staticmethod
     def of(statement: GraphStatement) -> PostgresStatement:
-        """The statement, its rows read as a Postgres backend's are, and what it runs first, as SQLite's search does."""
-        return PostgresStatement(statement.text, statement.bindings, calls=statement.calls, catch_up=statement.catch_up)
+        """
+        The statement, its rows read as a Postgres backend's are, with what it runs first and the name it binds its
+        query vector under, as SQLite's search gives them.
+        """
+        return PostgresStatement(
+            statement.text,
+            statement.bindings,
+            calls=statement.calls,
+            catch_up=statement.catch_up,
+            vector_parameter=statement.vector_parameter,
+        )
 
     def spec(self, more: Mapping[str, Any] | None = None) -> QuerySpecification[Any]:
         given = dict(more or {})

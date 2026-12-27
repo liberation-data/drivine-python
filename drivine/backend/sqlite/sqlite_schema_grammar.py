@@ -136,7 +136,7 @@ class _SqliteSchema:
         ]
 
     def create_vector(self, spec: VectorIndexSpec) -> list[str]:
-        """Recorded and not made: SQLite has no vector index of its own."""
+        """Recorded only: the shared module's schema plan makes its side table of embeddings (see planned_managers)."""
         details = f'{{"dimensions": {spec.dimensions}, "similarity": "{spec.similarity}"}}'
         return [self._recorded(spec, None, details)]
 

@@ -38,8 +38,9 @@ class SqliteConnection(Connection):
     begins, so one writer works at a time. Rows are dicts of their columns, as on Postgres; a statement that opens with
     `/* drivine:json */` has its text values read as JSON. A Cypher statement is compiled to SQL over the graph's tables
     (see shared_compiler), and gives a row as a graph engine gives it: its one item, or a list of its items. A
-    full-text search that reads its index's FTS5 table catches the table up first, by `query`, its check, catch-up and
-    read in one snapshot (see SqliteSession.searched); `open_cursor` refuses one.
+    search that reads its index's table, a full-text index's FTS5 table or a vector index's side table, catches the
+    table up first, by `query`, its check, catch-up and read in one snapshot (see SqliteSession.searched); `open_cursor`
+    refuses a full-text one, and opens a vector one as it is, right without its catch-up.
 
     Each call on the file blocks, so it runs on the session's own thread and the event loop goes on meanwhile (see
     concurrency.blocking); the sync API runs it there too, as that thread has the stack SQLite's functions want (see
@@ -72,6 +73,8 @@ class SqliteConnection(Connection):
 
             def without() -> tuple[str, Any]:
                 nonlocal ran
+                if catch_up.without is None:
+                    return statement, parameters
                 ran = _replanned(finalized, catch_up)
                 replanned, values, _ = _compiled(ran, self.graph, indexes)
                 return replanned, values
@@ -88,7 +91,7 @@ class SqliteConnection(Connection):
         else:
             run = self.session.query_writing if compiled and _writes(statement) else self.session.query
             rows = concurrency.blocking(run, statement, parameters, on=self.session.thread)
-        # The statement that ran: on a catch-up that couldn't write, the search planned again.
+        # The statement that ran: on a full-text catch-up that couldn't write, the search planned again.
         log_statement(self.session_id, ran, start)
         if compiled:
             # A compiled statement's row is its one column, as a graph engine's record of one column is its value.
@@ -97,8 +100,10 @@ class SqliteConnection(Connection):
 
     def open_cursor(self, spec: CursorSpecification[T]) -> SqliteCursor[T]:
         finalized = spec.finalized_copy("SQL")
-        if finalized.full_text_catch_up is not None:
-            # A cursor's statement isn't run by `searched`, so it would read the FTS5 table as stale as it is.
+        catch_up = finalized.full_text_catch_up
+        if catch_up is not None and catch_up.without is not None:
+            # A cursor's statement isn't run by `searched`, so it would read the FTS5 table as stale as it is. A vector
+            # search is opened as it is, as one whose catch-up can't write is run: it reads each queued node's JSON.
             raise DrivineError(
                 "A full-text search that reads its index's FTS5 table catches the table up before it runs, which a "
                 "cursor doesn't: run it as a query.",
@@ -167,6 +172,7 @@ def _replanned(spec: QuerySpecification[T], catch_up: FullTextCatchUp) -> QueryS
     The full-text search `spec` planned with no FTS5 table, with its values: the caller's and the view's, which the
     search planned again binds alike, and its own.
     """
+    assert catch_up.without is not None
     without = catch_up.without()
     assert spec.statement is not None
     replanned = copy.copy(spec)

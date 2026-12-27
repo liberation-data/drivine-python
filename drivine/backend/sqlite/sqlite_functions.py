@@ -8,7 +8,6 @@ drivine4j's `SqliteFunctions`, function for function, so a statement either libr
 - `drivine_write` carries out a plan of steps: see SqlitePlanWriter.
 - `drivine_delete` deletes the nodes a statement selected, and counts them.
 - `drivine_lower_copies` fills in the lowercased copies of a property, and counts the nodes it wrote.
-- `drivine_similarity` scores an embedding against a vector.
 - `drivine_regexp_count` counts the matches of a regular expression. SQLite's `REGEXP` operator is the shared
   module's, from its extension (see sqlite_extension).
 
@@ -16,7 +15,10 @@ drivine4j's `SqliteFunctions`, function for function, so a statement either libr
 module's (liberation-data/drivine-cypher-spec#916): the lowercased copies are lowered by it, as compiled Cypher, a
 lookup and a full-text search lower what they compare a copy with. So is `drivine_upper`, compiled `toUpper()`, which
 uppers as Java's `toUpperCase(Locale.ROOT)` does (liberation-data/drivine-cypher-spec#919). Both follow the Unicode
-tables of Neo4j's JVM, not the running Python's, and nothing here registers either over the module's.
+tables of Neo4j's JVM, not the running Python's, and nothing here registers either over the module's. So is
+`drivine_similarity`, a vector search's score of an embedding against a vector, each packed or JSON, with
+`drivine_vector_pack`, which packs one for a vector index's side table (host version 14,
+liberation-data/drivine-cypher-spec#834).
 
 Compiled Cypher calls the rest, for what Cypher does with its values, JSON text each, that SQLite does not: see
 sqlite_cypher_functions.
@@ -30,9 +32,8 @@ save, or a file another connection locked, is told as itself.
 from __future__ import annotations
 
 import json
-import math
 from functools import partial
-from typing import Any, cast
+from typing import Any
 
 import apsw
 
@@ -54,13 +55,11 @@ def register(connection: apsw.Connection) -> None:
     """
     sqlite_extension.load(connection)
     patterns = _Patterns()
-    similarity = _Similarity()
     # apsw's stubs give a function any SQLite value; each here reads what it is given (see sqlite_arguments).
     add: Any = connection.create_scalar_function
     add(sqlite_graph.WRITE, partial(_write, connection), 6)
     add(sqlite_graph.DELETE, partial(_delete, connection), 2)
     add(sqlite_graph.LOWER_COPIES, partial(_lower_copies, connection), 4)
-    add(sqlite_graph.SIMILARITY, similarity.score, 3, deterministic=True)
     add(sqlite_graph.REGEXP_COUNT, patterns.count, 2, deterministic=True)
     sqlite_cypher_functions.register(connection)
 
@@ -176,48 +175,3 @@ class _Patterns(Patterns):
         if text is None or expression is None:
             return 0
         return sum(1 for _ in self.of(str(expression)).finditer(text_of_argument(text) or ""))
-
-
-class _Similarity:
-    """
-    `drivine_similarity(embedding, vector, similarity)`: the score of the embedding against the vector, each a JSON
-    array of numbers, by `COSINE` or `EUCLIDEAN`, as the graph engines score it: in `[0, 1]`, higher the nearer. The
-    cosine score is `(1 + cos) / 2`, and the Euclidean `1 / (1 + d²)`, as on Postgres and Oracle. Null where either is
-    not an array of numbers, where they differ in size, or where a cosine is asked of a vector with no length.
-
-    Every row of a search is measured against the same vector, so the last one read is kept.
-    """
-
-    def __init__(self) -> None:
-        self._last_text: str | None = None
-        self._last: list[float] | None = None
-
-    def score(self, embedding: str | None, vector: str | None, similarity: str | None) -> float | None:
-        stored = _vector(embedding)
-        if vector != self._last_text:
-            self._last = _vector(vector)
-            self._last_text = vector
-        given = self._last
-        if stored is None or given is None or len(stored) != len(given):
-            return None
-        if similarity == "EUCLIDEAN":
-            return 1 / (1 + sum((a - b) * (a - b) for a, b in zip(stored, given, strict=True)))
-        dot = sum(a * b for a, b in zip(stored, given, strict=True))
-        norms = math.sqrt(sum(a * a for a in stored)) * math.sqrt(sum(b * b for b in given))
-        return None if norms == 0 else (1 + dot / norms) / 2
-
-
-def _vector(text: str | None) -> list[float] | None:
-    """The JSON text as numbers, when it is an array of numbers and nothing else."""
-    if text is None:
-        return None
-    try:
-        value = json.loads(text)
-    except (TypeError, ValueError):
-        return None
-    if not isinstance(value, list):
-        return None
-    items = cast(list[Any], value)
-    if any(isinstance(it, bool) or not isinstance(it, (int, float)) for it in items):
-        return None
-    return [float(it) for it in items]

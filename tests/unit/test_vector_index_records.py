@@ -194,6 +194,35 @@ def test_a_name_owned_by_a_record_the_module_cant_take_is_no_others_alias() -> N
     assert [it.name for it in found] == ["Chunk_embedding_vector", "chunks"]
 
 
+def test_a_blank_name_is_read_as_none_and_a_blank_alias_left_out_so_every_search_isnt_refused(
+    requests: Requests,
+) -> None:
+    """
+    The module refuses a name of only whitespace, failing every vector search of the graph: a blank own name is read
+    as none, so the index is found by `<label>_<property>_vector`, and a blank alias is left out
+    (liberation-data/drivine-cypher-spec#991).
+    """
+    found = records.entries(
+        [
+            {"item": {**item(name="  ", aliases=["", " ", "kept"]), "table": "g_v2_Chunkembedding_1a2b3c"}},
+            {"item": item(name="", properties=["other"])},
+        ]
+    )
+    assert [(it.name, it.property) for it in found] == [(None, "embedding"), ("kept", "embedding"), (None, "other")]
+    compiled = compile_cypher(
+        "CALL db.index.vector.queryNodes('Chunk_embedding_vector', 2, [1.0, 0.0, 0.0]) YIELD node RETURN node",
+        {},
+        "SQLITE",
+        "g",
+        vector_indexes=found,
+    )
+    assert requests.sent[-1]["graph"]["vectorTables"] == {
+        "Chunk_embedding_vector": "g_v2_Chunkembedding_1a2b3c",
+        "kept": "g_v2_Chunkembedding_1a2b3c",
+    }
+    assert "g_v2_Chunkembedding_1a2b3c" in compiled.sql
+
+
 @pytest.mark.parametrize("dimensions", [3, 3.0, "3", Decimal(3)])
 def test_reads_a_records_dimensions_as_a_whole_number_however_the_store_gives_it(dimensions: Any) -> None:
     (found,) = records.entries([item(dimensions=dimensions)])

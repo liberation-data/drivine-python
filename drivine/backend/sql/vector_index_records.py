@@ -128,8 +128,8 @@ def entries(rows: Iterable[Any]) -> tuple[VectorIndexEntry, ...]:
         if record is None or entry is None:
             logger.debug("A vector index record the compiler can't take is left out: %s", row)
             continue
-        name = record.get("name")
-        records.append((entry, str(name) if name is not None else None, aliases_in(_document(record.get("details")))))
+        aliases = [it for it in aliases_in(_document(record.get("details"))) if it.strip()]
+        records.append((entry, _named(record), aliases))
     given: set[str] = set()
     found: list[VectorIndexEntry] = []
     for entry, name, aliases in records:
@@ -144,14 +144,24 @@ def entries(rows: Iterable[Any]) -> tuple[VectorIndexEntry, ...]:
     return tuple(found)
 
 
+def _named(item: Mapping[str, Any]) -> str | None:
+    """
+    The record's own name, None where it names none or only blanks: the module refuses a name of only whitespace, which
+    would fail every vector search of the graph, so a blank name is read as none, as drivine4j reads it, and a blank
+    alias is left out (liberation-data/drivine-cypher-spec#991).
+    """
+    name = item.get("name")
+    return str(name) if name is not None and str(name).strip() else None
+
+
 def _own_name(item: Mapping[str, Any]) -> str | None:
     """
     The name the record's index owns, its own or `<label>_<property>_vector`, whether or not the module can take it: a
     record left out still owns its name, so a search of it is refused rather than run on another's index by an alias.
     """
-    name = item.get("name")
+    name = _named(item)
     if name is not None:
-        return str(name)
+        return name
     properties: Any = _document(item.get("properties"))
     label = item.get("label")
     if isinstance(label, str) and isinstance(properties, list) and len(cast(list[Any], properties)) == 1:

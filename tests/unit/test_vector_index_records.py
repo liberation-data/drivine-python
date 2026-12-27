@@ -172,7 +172,8 @@ def test_reads_every_record_of_a_vector_index_whether_or_not_its_object_is_there
     # The listing's test that the record's object is there: an HNSW index dropped by hand leaves its record searchable.
     assert "to_regclass" not in statement
     assert "user_indexes" not in statement
-    assert "sqlite_master" not in statement
+    # On SQLite the side table is looked for, but only to name it: a record whose table is gone is still read.
+    assert "sqlite_master" not in statement.split(" FROM g_schema c ")[1]
 
 
 class Catalog:

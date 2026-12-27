@@ -198,17 +198,17 @@ class TestTheStatementsOnAStore:
         left = {CascadeType.NONE: [3, 4, 5], CascadeType.DELETE_ALL: [5], CascadeType.DELETE_ORPHAN: [4, 5]}
         assert [it[0] for it in connection.execute("SELECT nid FROM drivine_node ORDER BY nid")] == left[cascade]
 
-    @pytest.mark.parametrize("dimensions", [2, None])
-    def test_a_vector_search_leaves_out_what_has_no_score_with_a_size_or_without(self, dimensions: int | None):
+    def test_a_vector_search_leaves_out_what_has_no_score_or_another_size(self):
+        # The module's search (liberation-data/drivine-cypher-spec#834), the vector bound as its JSON under the name
+        # the plan gives it: an embedding of another size, of no length, or not a list is no candidate.
         embeddings = ["[1,0]", "[0,1]", "[1,0,0]", "[0,0]", '"x"']
         connection = self.store(
             [(i, "Doc", f'{{"id":"d{i}","embedding":{it}}}') for i, it in enumerate(embeddings, 1)], []
         )
-        search = NearestSearch("Doc", "embedding", "COSINE", 2, dimensions=dimensions)
+        search = NearestSearch("Doc", "embedding", "COSINE", 2, dimensions=2)
         statement = SqliteBackend(SqliteGraph()).nearest(ModelRegistry().model_of(Doc), search)
-        found = [
-            json.loads(it[0]) for it in connection.execute(statement.text, {"_vector": "[1,0]", "_threshold": None})
-        ]
+        bound = {**statement.bindings, statement.vector_parameter: "[1,0]", "_threshold": None}
+        found = [json.loads(it[0]) for it in connection.execute(statement.text, bound)]
         assert [(it["value"]["props"]["id"], it["score"]) for it in found] == [("d1", 1.0), ("d2", 0.5)]
 
 

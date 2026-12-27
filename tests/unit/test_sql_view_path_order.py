@@ -92,7 +92,7 @@ class TestAViewsPathOrderedByAHop:
         self, store: SharedStore, backend_of: Callable[[], GraphBackend]
     ):
         model = ModelRegistry().view(DirectorsByRelease)
-        found = backend_of().nearest(model, NearestSearch("PathOrderActor", "embedding", "COSINE", 5))
+        found = backend_of().nearest(model, NearestSearch("PathOrderActor", "embedding", "COSINE", 5, dimensions=3))
         searched = ROWS.sub("ROW_.", found.text)
         assert f"ORDER BY {module_order(store, False)}, x" in searched
         assert f"ORDER BY {module_order(store, True)}, x" in searched

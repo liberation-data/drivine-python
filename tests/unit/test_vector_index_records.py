@@ -97,7 +97,7 @@ def test_a_record_is_its_index_by_its_name_and_by_each_alias() -> None:
     found = records.entries(
         [
             {"item": item(aliases=["chunk_cos", "Chunk_embedding_vector", "chunks"])},
-            {"item": item(name=None, properties=["other"], dimensions="2", similarity="euclidean")},
+            {"item": item(name=None, properties=["other"], dimensions="2", similarity="EUCLIDEAN")},
         ]
     )
     assert found == (
@@ -240,11 +240,51 @@ def test_a_blank_named_records_default_name_is_its_own_before_anothers_alias_of_
     assert [(it.name, it.table) for it in found] == [("other", "first"), (None, "own")]
 
 
-@pytest.mark.parametrize("dimensions", [3, 3.0, "3", Decimal(3)])
+@pytest.mark.parametrize("dimensions", [3, 3.0, "3", " 3 ", "3.0", "30E-1", Decimal(3)])
 def test_reads_a_records_dimensions_as_a_whole_number_however_the_store_gives_it(dimensions: Any) -> None:
     (found,) = records.entries([item(dimensions=dimensions)])
     assert found.dimensions == 3
     assert type(found.dimensions) is int
+
+
+@pytest.mark.parametrize("dimensions", ["3", "3.0", "3E0", "30E-1", '"3"', '" 3 "', "1e2", '"1e2"'])
+def test_reads_a_records_dimensions_from_its_json_text_exactly_as_drivine4j_does(dimensions: str) -> None:
+    """A size written as a JSON number or its text, as the record's `details` holds it (drivine-cypher-spec#991)."""
+    record = item()
+    record["details"] = f'{{"dimensions": {dimensions}, "similarity": "COSINE"}}'
+    (found,) = records.entries([record])
+    assert found.dimensions == (100 if "e2" in dimensions else 3)
+    assert type(found.dimensions) is int
+
+
+@pytest.mark.parametrize(
+    "dimensions",
+    ["3.0000000000000000001", '"3.0000000000000000001"', "2.5", "0", "-3", "1E400", '"1E400"', "2147483648", '"x"'],
+)
+def test_leaves_out_a_record_whose_json_size_isnt_a_whole_number_drivine4j_takes(dimensions: str) -> None:
+    """A size a float would round to a whole number, as `json.loads` would read 3.0000000000000000001, is none."""
+    record = item(name="other")
+    record["details"] = f'{{"dimensions": {dimensions}, "similarity": "COSINE"}}'
+    assert records.entries([record, item()]) == (
+        VectorIndexEntry("Chunk", "embedding", 3, "COSINE", "Chunk_embedding_vector"),
+    )
+
+
+@pytest.mark.parametrize("similarity", [None, "absent"])
+def test_a_record_that_names_no_similarity_measures_by_cosine(similarity: Any) -> None:
+    record = item(similarity=similarity)
+    if similarity == "absent":
+        del record["details"]["similarity"]
+    (found,) = records.entries([record])
+    assert found.similarity == "COSINE"
+
+
+@pytest.mark.parametrize("similarity", ["cosine", "Euclidean", "", " ", "DOT", 1])
+def test_leaves_out_a_record_whose_similarity_isnt_one_drivine_writes(similarity: Any) -> None:
+    """Read as drivine4j reads it: COSINE or EUCLIDEAN exactly, in capitals."""
+    assert records.entries([item(name="other", similarity=similarity), item()]) == (
+        VectorIndexEntry("Chunk", "embedding", 3, "COSINE", "Chunk_embedding_vector"),
+    )
 
 
 def test_reads_a_record_given_as_json_text_as_sqlite_and_oracle_may_give_one() -> None:
@@ -264,8 +304,7 @@ def test_reads_a_record_given_as_json_text_as_sqlite_and_oracle_may_give_one() -
         item(dimensions=0),
         item(dimensions=2.5),
         item(dimensions=True),
-        item(similarity=None),
-        item(similarity="DOT"),
+        item(name="other", similarity="DOT"),
         "not json",
         None,
     ],

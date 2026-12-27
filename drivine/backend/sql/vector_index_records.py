@@ -19,8 +19,10 @@ from __future__ import annotations
 import dataclasses
 import json
 import logging
+import math
 from collections.abc import Iterable, Mapping, Sequence
-from typing import Any, cast
+from decimal import Decimal, InvalidOperation
+from typing import Any, Literal, cast
 
 from drivine.backend.oracle.oracle_schema_grammar import recorded_as
 from drivine.backend.postgres.postgres_statement import value_of
@@ -188,13 +190,13 @@ def _entry(item: Mapping[str, Any]) -> VectorIndexEntry | None:
     details: Mapping[str, Any] = cast(Mapping[str, Any], given) if isinstance(given, Mapping) else {}
     label = item.get("label")
     dimensions = _whole(details.get("dimensions"))
-    similarity = str(details.get("similarity") or "").upper()
+    similarity = _similarity(details.get("similarity"))
     if not isinstance(label, str) or not isinstance(properties, list):
         return None
     listed = cast(list[Any], properties)
     if len(listed) != 1 or dimensions is None or dimensions < 1:
         return None
-    if similarity == "COSINE" or similarity == "EUCLIDEAN":
+    if similarity is not None:
         table = item.get("table")
         return VectorIndexEntry(
             label, str(listed[0]), dimensions, similarity, table=table if isinstance(table, str) else None
@@ -208,24 +210,45 @@ def _document(value: Any) -> Any:
         value = value.decode()
     if isinstance(value, str):
         try:
-            return json.loads(value)
+            # A fraction read exactly, so a size that isn't whole isn't rounded to one (see _whole).
+            return json.loads(value, parse_float=Decimal)
         except ValueError:
             return None
     return value
 
 
 def _whole(value: Any) -> int | None:
-    """A whole number, as a record's dimensions are written: a number, or its text; None for anything else."""
+    """
+    A whole number, as a record's dimensions are written: a number, or its text, read exactly, as drivine4j's
+    `intValueExact` reads it, so `3.0` and `30E-1` are 3 and `3.0000000000000000001` is no whole number; None for
+    anything else, and for one past a Java int, which the module can't take (liberation-data/drivine-cypher-spec#991).
+    """
     if isinstance(value, bool):
         return None
-    if isinstance(value, int):
-        return value
-    if isinstance(value, float) and value.is_integer():
-        return int(value)
-    if isinstance(value, str) and value.strip().isdigit():
-        return int(value)
-    try:
-        number = float(value)  # a Decimal, as Oracle's driver may read a JSON number
-    except (TypeError, ValueError):
+    if isinstance(value, float):
+        # As a driver read a JSON number: exact only as far as a float is.
+        number = Decimal(value) if math.isfinite(value) else None
+    else:
+        try:
+            number = Decimal(value.strip() if isinstance(value, str) else value)
+        except (InvalidOperation, TypeError, ValueError):
+            return None
+    if number is None or not number.is_finite() or number != number.to_integral_value():
         return None
-    return int(number) if number.is_integer() else None
+    whole = int(number)
+    return whole if abs(whole) <= _JAVA_INT_MAX else None
+
+
+_JAVA_INT_MAX = 2_147_483_647
+
+
+def _similarity(named: Any) -> Literal["COSINE", "EUCLIDEAN"] | None:
+    """
+    The measure a record's `similarity` names, as drivine4j reads it: COSINE where it names none, and None, so the
+    record is left out, for one that isn't COSINE or EUCLIDEAN as Drivine writes them, in capitals.
+    """
+    if named is None:
+        return "COSINE"
+    if named == "COSINE":
+        return "COSINE"
+    return "EUCLIDEAN" if named == "EUCLIDEAN" else None

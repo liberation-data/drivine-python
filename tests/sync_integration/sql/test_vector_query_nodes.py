@@ -219,3 +219,22 @@ def test_an_index_whose_record_gives_a_size_no_whole_number_is_refused_though_a_
     graph.pm.execute(QuerySpecification[Any](f"{change} WHERE kind = 'VECTOR_INDEX'"))
     with pytest.raises(DrivineError, match="The index 'Chunk_embedding_vector' does not exist"):
         graph.search("'Chunk_embedding_vector'")
+
+
+@pytest.mark.parametrize("column", ["properties", "details"])
+def test_searches_past_a_record_whose_json_is_no_json(graph: Graph, column: str):
+    """A record SQLite holds as other than JSON is left out, rather than failing every vector search of the graph."""
+    if graph.pm.type is not DatabaseType.SQLITE:
+        pytest.skip("Postgres and Oracle hold details only as JSON")
+    graph.gom.indexes.ensure(vector_index("Chunk", "embedding", 3))
+    graph.cypher(CHUNKS)
+    graph.pm.execute(
+        QuerySpecification[Any](
+            f"INSERT INTO {graph.name}_schema (kind, label, properties, name, details) VALUES "
+            "('VECTOR_INDEX', 'Other', '[\"embedding\"]', 'other', '{\"dimensions\": 3}')"
+        )
+    )
+    graph.pm.execute(
+        QuerySpecification[Any](f"UPDATE {graph.name}_schema SET {column} = 'no json' WHERE label = 'Other'")
+    )
+    assert_scored([("a", 1.0), ("c", 0.8)], graph.search("'Chunk_embedding_vector'"))

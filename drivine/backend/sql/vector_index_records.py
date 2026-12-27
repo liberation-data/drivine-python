@@ -20,6 +20,7 @@ import dataclasses
 import json
 import logging
 import math
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from decimal import Decimal, InvalidOperation
 from typing import Any, Literal, cast
@@ -73,21 +74,23 @@ def records(store: SharedStore, graph: str) -> str:
     The query of every record of a vector index in the graph's catalog, each a JSON object `item` of its `label`,
     `properties`, `name` and `details`, as the schema listing writes it, without the listing's test that its object is
     there. On Oracle a record of the kind this library wrote before drivine4j's is read too (see `recorded_as`).
-    `details` is given as its JSON text, which `entries` reads exactly: each store's row reader would read a size as a
-    float, so that `3.0000000000000000001` would be taken as 3, where drivine4j refuses it.
+    `properties` and `details` are given as their JSON text, which `entries` reads, with no JSON function of the
+    store's, which would fail every record's read over one that isn't JSON. The details are read exactly: each store's
+    row reader would read a size as a float, so that `3.0000000000000000001` would be taken as 3, where drivine4j
+    refuses it.
     """
     catalog = f"{graph}_schema"
     kind = sql_text(CATALOG_KINDS["VECTOR"])
     if store == "POSTGRES":
         return (
-            "SELECT jsonb_build_object('label', c.label, 'properties', c.properties::jsonb, 'name', c.name, "
+            "SELECT jsonb_build_object('label', c.label, 'properties', c.properties, 'name', c.name, "
             f"'details', c.details::text) AS \"item\" FROM {catalog} c WHERE c.kind = {kind} "
             "ORDER BY c.label, c.properties"
         )
     if store == "ORACLE":
         kinds = ", ".join(sql_text(it) for it in recorded_as("VECTOR"))
         return (
-            "SELECT JSON_OBJECT('label' VALUE c.label, 'properties' VALUE JSON(c.properties), 'name' VALUE c.name, "
+            "SELECT JSON_OBJECT('label' VALUE c.label, 'properties' VALUE c.properties, 'name' VALUE c.name, "
             "'details' VALUE JSON_SERIALIZE(c.details RETURNING CLOB) RETURNING JSON) AS \"item\" "
             f"FROM {catalog} c WHERE c.kind IN ({kinds}) "
             "ORDER BY c.label, c.properties"
@@ -96,7 +99,7 @@ def records(store: SharedStore, graph: str) -> str:
     # hand is searched through each node's JSON, as an index of form 2 is (liberation-data/drivine-cypher-spec#834).
     return (
         f"{JSON_ROWS}\n"
-        "SELECT json_object('label', c.label, 'properties', json(c.properties), 'name', c.name, "
+        "SELECT json_object('label', c.label, 'properties', c.properties, 'name', c.name, "
         f"'details', c.details, 'table', {side_table('c')}) AS \"item\" FROM {catalog} c WHERE c.kind = {kind} "
         "ORDER BY c.label, c.properties"
     )
@@ -215,10 +218,15 @@ def _document(value: Any) -> Any:
     if isinstance(value, str):
         try:
             # A number read exactly, so a size that isn't whole isn't rounded to one (see _whole).
-            return json.loads(value, parse_float=_number, parse_int=_number)
+            return json.loads(value, parse_float=_number, parse_int=_number, parse_constant=_not_json)
         except ValueError:
             return None
     return value
+
+
+def _not_json(constant: str) -> None:
+    """`NaN` and `Infinity`, which `json.loads` takes and JSON doesn't have, so text holding one is read as none."""
+    raise ValueError(constant)
 
 
 def _number(text: str) -> Decimal | float:
@@ -236,19 +244,24 @@ def _number(text: str) -> Decimal | float:
 
 def _whole(value: Any) -> int | None:
     """
-    A whole number, as a record's dimensions are written: a number, or its text, read exactly, as drivine4j's
-    `intValueExact` reads it, so `3.0` and `30E-1` are 3 and `3.0000000000000000001` is no whole number; None for
-    anything else, and for one past a Java int, which the module can't take (liberation-data/drivine-cypher-spec#991).
+    A whole number, as a record's dimensions are written: a number, or its text in ASCII digits, read exactly, as
+    drivine4j's `intValueExact` reads it, so `3.0` and `30E-1` are 3 and `3.0000000000000000001` is no whole number;
+    None for anything else, and for one past a Java int, which the module can't take
+    (liberation-data/drivine-cypher-spec#991).
     """
-    if isinstance(value, bool) or (isinstance(value, str) and "_" in value):
-        # Python's Decimal reads `3_000` as 3000, which drivine4j's BigDecimal refuses.
+    if isinstance(value, bool):
         return None
+    if isinstance(value, str):
+        value = value.strip()
+        # Python's Decimal also reads `3_000` and the digits of other scripts, which drivine4j refuses.
+        if not _NUMERIC.fullmatch(value):
+            return None
     if isinstance(value, float):
         # As a driver read a JSON number: exact only as far as a float is.
         number = Decimal(value) if math.isfinite(value) else None
     else:
         try:
-            number = Decimal(value.strip() if isinstance(value, str) else value)
+            number = Decimal(value)
         except (InvalidOperation, TypeError, ValueError):
             return None
     # Past a Java int is refused before `int`, which would take minutes over `1E999999999`'s billion digits.
@@ -258,6 +271,9 @@ def _whole(value: Any) -> int | None:
 
 
 _JAVA_INT_MAX = 2_147_483_647
+
+_NUMERIC = re.compile(r"[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?")
+"""A size written as text, as drivine4j and Drivine for TypeScript match it."""
 
 
 def _similarity(named: Any) -> Literal["COSINE", "EUCLIDEAN"] | None:

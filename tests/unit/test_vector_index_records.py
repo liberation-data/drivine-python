@@ -270,9 +270,8 @@ def test_leaves_out_a_record_whose_json_size_isnt_a_whole_number_drivine4j_takes
     )
 
 
-@pytest.mark.parametrize("dimensions", ['"+3"', '"\u0663"', '"\uff13"'])
-def test_reads_a_size_drivine4js_biginteger_reads_too(dimensions: str) -> None:
-    """A sign, and a decimal digit of another script, which Java's `Character.digit` reads, as Python's Decimal does."""
+@pytest.mark.parametrize("dimensions", ['"+3"', '"3."', '".3e1"'])
+def test_reads_a_signed_or_bare_pointed_size_as_drivine4j_does(dimensions: str) -> None:
     record = item()
     record["details"] = f'{{"dimensions": {dimensions}, "similarity": "COSINE"}}'
     (found,) = records.entries([record])
@@ -284,6 +283,9 @@ def test_reads_a_size_drivine4js_biginteger_reads_too(dimensions: str) -> None:
     [
         '"3_000"',
         '"1_0"',
+        # Digits of another script, which Decimal reads and drivine4j and Drivine for TypeScript don't.
+        '"\u0663"',
+        '"\uff13"',
         "1E999999999",
         '"1E999999999"',
         "1E+999999999999999999999",
@@ -334,6 +336,19 @@ def test_a_number_as_a_records_similarity_past_what_a_decimal_holds_is_none_driv
     record = item(name="other")
     record["details"] = '{"dimensions": 3, "similarity": 1E+999999999999999999999}'
     assert records.entries([record, item()]) == (
+        VectorIndexEntry("Chunk", "embedding", 3, "COSINE", "Chunk_embedding_vector"),
+    )
+
+
+@pytest.mark.parametrize("constant", ["NaN", "Infinity", "-Infinity"])
+def test_details_that_arent_json_though_python_reads_them_are_no_details(constant: str) -> None:
+    """
+    `json.loads` takes `NaN` and `Infinity`, which drivine4j and Drivine for TypeScript don't, so such details, as
+    SQLite may hold them, give no size, and the record is left out, still holding its name.
+    """
+    record = item(name="chunk_cos")
+    record["details"] = f'{{"dimensions": 3, "similarity": "COSINE", "other": {constant}}}'
+    assert records.entries([record, item(aliases=["chunk_cos"])]) == (
         VectorIndexEntry("Chunk", "embedding", 3, "COSINE", "Chunk_embedding_vector"),
     )
 

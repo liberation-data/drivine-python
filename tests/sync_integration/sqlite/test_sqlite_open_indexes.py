@@ -90,6 +90,17 @@ def test_a_store_made_before_them_opens_on_a_connection_that_may_only_read_and_a
     assert indexes(path) == ["drivine_node_marker", "drivine_node_store"]
 
 
+def test_a_store_with_only_one_of_them_is_given_the_other(path: str):
+    opened(path)
+    connection = apsw.Connection(path)
+    try:
+        connection.execute("DROP INDEX drivine_node_marker").close()
+    finally:
+        connection.close()
+    opened(path)
+    assert indexes(path) == ["drivine_node_marker", "drivine_node_store"]
+
+
 def writable(path: str) -> None:
     """Lets the file be written again, and its log and the log's index, which SQLite made read-only as the file was."""
     for it in (path, f"{path}-wal", f"{path}-shm"):

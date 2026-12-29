@@ -126,9 +126,14 @@ class SqliteConnectionProvider(ConnectionProvider):
         return await concurrency.blocking(SqliteSession, self.path, self.busy_timeout)
 
     async def _give_back(self, session: SqliteSession) -> None:
-        """Keeps the connection for the next, unless the pool holds as many as it keeps or has ended."""
+        """
+        Keeps the connection for the next, unless the pool holds as many as it keeps or has ended, or SQLite is still in
+        a transaction on it, as one whose rollback failed leaves it: that one is closed, which ends the transaction, and
+        never given out again inside it. SQLite is asked on the session's thread, after any call still running there.
+        """
+        left_open = await concurrency.blocking(lambda: session.left_open, on=session.thread)
         async with self._pooling:
-            kept = not self._ended and len(self._idle) < self.pool_max
+            kept = not left_open and not self._ended and len(self._idle) < self.pool_max
             if kept:
                 self._idle.append(session)
         if not kept:

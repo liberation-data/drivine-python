@@ -1,0 +1,203 @@
+# Written by scripts/unasync.py from tests/integration/sqlite/test_sqlite_transaction_state.py:
+# change that, and run the script again.
+"""
+A SQLite connection's account of its transaction is SQLite's own (liberation-data/drivine-python#689, ports of
+liberation-data/drivine#1019 and #1020): a transaction SQLite rolled back itself refuses the rest of its unit of
+work, and a connection is never pooled inside a transaction.
+"""
+
+from typing import Any
+
+import pytest
+
+from drivine.cursor.cursor_specification import CursorSpecification
+from drivine.query.statement import cypher_statement
+from drivine.sync import DrivineError, PersistenceManager, QuerySpecification, transactional
+from drivine.sync.connection.connection import Connection
+from drivine.sync.connection.sqlite.sqlite_connection import SqliteConnection
+from drivine.sync.connection.sqlite.sqlite_connection_provider import SqliteConnectionProvider
+
+ABORTING = (
+    "CREATE TABLE t (v TEXT)",
+    "CREATE TRIGGER t_abort BEFORE INSERT ON t WHEN NEW.v = 'abort' BEGIN SELECT RAISE(ROLLBACK, 'aborted'); END",
+)
+"""A table whose trigger has SQLite roll the transaction back itself, as a full disk does, for a value of 'abort'."""
+
+ROLLED_BACK = "rolled back by SQLite when a statement of it failed"
+
+
+def run(connection: Connection, statement: str) -> list[Any]:
+    return connection.query(QuerySpecification[Any](statement))
+
+
+def values(connection: Connection) -> list[str]:
+    return [it["v"] for it in run(connection, "SELECT v FROM t ORDER BY rowid")]
+
+
+@pytest.fixture
+def provider(path: str):
+    provider = SqliteConnectionProvider("sqlite", path, pool_max=1)
+    try:
+        yield provider
+    finally:
+        provider.end()
+
+
+@pytest.fixture
+def connection(provider: SqliteConnectionProvider):
+    connection = provider.connect()
+    for statement in ABORTING:
+        run(connection, statement)
+    try:
+        yield connection
+    finally:
+        connection.release()
+
+
+def test_after_sqlite_rolls_a_transaction_back_itself_its_later_statements_and_its_commit_are_refused(connection):
+    connection.start_transaction()
+    run(connection, "INSERT INTO t (v) VALUES ('a')")
+    with pytest.raises(Exception, match="aborted"):
+        run(connection, "INSERT INTO t (v) VALUES ('abort')")
+    # Run on, it would be committed at once, in autocommit, and the rollback would undo none of it.
+    with pytest.raises(DrivineError, match=ROLLED_BACK) as refused:
+        run(connection, "INSERT INTO t (v) VALUES ('after')")
+    assert "aborted" in str(refused.value)
+    with pytest.raises(DrivineError, match=ROLLED_BACK):
+        connection.commit_transaction()
+    connection.rollback_transaction()
+    assert values(connection) == []
+    connection.start_transaction()
+    run(connection, "INSERT INTO t (v) VALUES ('ok')")
+    connection.commit_transaction()
+    assert values(connection) == ["ok"]
+
+
+def test_a_transaction_sqlite_rolls_back_for_a_full_disk_refuses_its_later_statements_too(connection):
+    run(connection, "CREATE TABLE big (b BLOB)")
+    [row] = run(connection, "PRAGMA page_count")
+    run(connection, f"PRAGMA max_page_count = {row['page_count'] + 2}")
+    connection.start_transaction()
+    run(connection, "INSERT INTO t (v) VALUES ('a')")
+    with pytest.raises(Exception, match="full"):
+        run(connection, "INSERT INTO big (b) VALUES (zeroblob(1000000))")
+    with pytest.raises(DrivineError, match=ROLLED_BACK):
+        run(connection, "INSERT INTO t (v) VALUES ('after')")
+    connection.rollback_transaction()
+    assert values(connection) == []
+
+
+def test_a_transaction_sqlite_rolled_back_keeps_none_of_its_writes_through_the_persistence_manager(
+    pm: PersistenceManager,
+):
+    for statement in ABORTING:
+        pm.execute(QuerySpecification[Any](statement))
+
+    @transactional()
+    def caught() -> None:
+        pm.execute(QuerySpecification[Any]("INSERT INTO t (v) VALUES ('a')"))
+        try:
+            pm.execute(QuerySpecification[Any]("INSERT INTO t (v) VALUES ('abort')"))
+        except Exception:
+            pass
+        pm.execute(QuerySpecification[Any](cypher_statement("MERGE (n:Kept {id: 1}) RETURN n.id")))
+
+    # The transaction refuses what follows a failure inside it, caught or not, before the session's own refusal would.
+    with pytest.raises(DrivineError, match=f"because of an earlier failure|{ROLLED_BACK}"):
+        caught()
+    assert pm.query(QuerySpecification[Any]("SELECT COUNT(*) AS n FROM t")) == [{"n": 0}]
+    assert pm.query(QuerySpecification[Any](cypher_statement("MATCH (n:Kept) RETURN count(n)"))) == [0]
+
+
+def test_a_failed_commit_released_at_once_is_rolled_back_and_its_connection_pooled_outside_a_transaction(
+    provider: SqliteConnectionProvider,
+):
+    connection = provider.connect()
+    for statement in (
+        "CREATE TABLE parent (id INTEGER PRIMARY KEY)",
+        "CREATE TABLE child (parent INTEGER REFERENCES parent (id) DEFERRABLE INITIALLY DEFERRED)",
+    ):
+        run(connection, statement)
+    connection.start_transaction()
+    run(connection, "INSERT INTO child (parent) VALUES (1)")
+    with pytest.raises(Exception, match="FOREIGN KEY"):
+        connection.commit_transaction()
+    # SQLite is still in the transaction: the connection says so, and release ends it.
+    assert isinstance(connection, SqliteConnection)
+    assert connection.session.in_transaction
+    connection.release()
+    assert not connection.session.in_transaction
+    again = provider.connect()
+    try:
+        assert run(again, "SELECT COUNT(*) AS n FROM child") == [{"n": 0}]
+        again.start_transaction()
+        again.rollback_transaction()
+    finally:
+        again.release()
+
+
+def test_a_connection_whose_cursor_fails_to_close_is_still_rolled_back_as_it_is_released(
+    provider: SqliteConnectionProvider, monkeypatch: pytest.MonkeyPatch
+):
+    connection = provider.connect()
+    for statement in ABORTING:
+        run(connection, statement)
+    connection.start_transaction()
+    run(connection, "INSERT INTO t (v) VALUES ('a')")
+    cursor = connection.open_cursor(CursorSpecification[Any]("SELECT v FROM t").batch_size(1))
+
+    def failing() -> None:
+        raise RuntimeError("close failed")
+
+    monkeypatch.setattr(cursor, "close", failing)
+    with pytest.raises(RuntimeError, match="close failed"):
+        connection.release()
+    again = provider.connect()
+    try:
+        assert values(again) == []
+        again.start_transaction()
+        again.rollback_transaction()
+    finally:
+        again.release()
+
+
+def test_a_session_sqlite_is_still_in_a_transaction_on_is_closed_rather_than_pooled(
+    provider: SqliteConnectionProvider, monkeypatch: pytest.MonkeyPatch
+):
+    connection = provider.connect()
+    assert isinstance(connection, SqliteConnection)
+    session = connection.session
+    connection.start_transaction()
+    # A rollback that fails leaves SQLite in the transaction.
+    monkeypatch.setattr(session, "released", lambda: None)
+    connection.release()
+    assert provider._idle == []  # pyright: ignore[reportPrivateUsage]
+    again = provider.connect()
+    try:
+        assert isinstance(again, SqliteConnection)
+        assert again.session is not session
+        again.start_transaction()
+        again.rollback_transaction()
+    finally:
+        again.release()
+
+
+def test_a_rollback_of_a_transaction_ended_unseen_is_raised_and_one_with_nothing_open_is_not(connection):
+    assert isinstance(connection, SqliteConnection)
+    connection.rollback_transaction()
+    connection.start_transaction()
+    # Ended where no statement of the session's saw it: the rollback says so rather than pass it over.
+    connection.session.connection.execute("ROLLBACK").close()
+    with pytest.raises(Exception, match="no transaction is active"):
+        connection.rollback_transaction()
+    assert not connection.session.in_transaction
+
+
+def test_a_transaction_begun_and_committed_by_hand_is_taken_as_sqlite_has_it(connection):
+    assert isinstance(connection, SqliteConnection)
+    run(connection, "BEGIN")
+    assert connection.session.in_transaction
+    run(connection, "INSERT INTO t (v) VALUES ('a')")
+    run(connection, "COMMIT")
+    assert not connection.session.in_transaction
+    assert values(connection) == ["a"]

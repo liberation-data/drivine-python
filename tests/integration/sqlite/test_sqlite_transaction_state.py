@@ -6,6 +6,7 @@ work, and a connection is never pooled inside a transaction.
 
 from typing import Any
 
+import apsw
 import pytest
 
 from drivine import DrivineError, PersistenceManager, QuerySpecification, transactional
@@ -160,24 +161,47 @@ async def test_a_connection_whose_cursor_fails_to_close_is_still_rolled_back_as_
 
 
 async def test_a_session_sqlite_is_still_in_a_transaction_on_is_closed_rather_than_pooled(
-    provider: SqliteConnectionProvider, monkeypatch: pytest.MonkeyPatch
+    provider: SqliteConnectionProvider,
 ):
     connection = await provider.connect()
     assert isinstance(connection, SqliteConnection)
     session = connection.session
+    await run(connection, ABORTING[0])
     await connection.start_transaction()
-    # A rollback that fails leaves SQLite in the transaction.
-    monkeypatch.setattr(session, "released", lambda: None)
+    await run(connection, "INSERT INTO t (v) VALUES ('a')")
+    # SQLite refuses each ROLLBACK, and so stays in the transaction.
+    session.connection.authorizer = lambda action, operation, *_: (
+        apsw.SQLITE_DENY if action == apsw.SQLITE_TRANSACTION and operation == "ROLLBACK" else apsw.SQLITE_OK
+    )
+    with pytest.raises(apsw.AuthError):
+        await connection.rollback_transaction()
+    assert session.in_transaction
     await connection.release()
-    assert provider._idle == []  # pyright: ignore[reportPrivateUsage]
     again = await provider.connect()
     try:
         assert isinstance(again, SqliteConnection)
         assert again.session is not session
+        assert await values(again) == []
         await again.start_transaction()
         await again.rollback_transaction()
     finally:
         await again.release()
+
+
+async def test_a_statement_of_a_search_that_has_sqlite_roll_the_callers_transaction_back_refuses_what_follows(
+    connection,
+):
+    assert isinstance(connection, SqliteConnection)
+    await connection.start_transaction()
+    # The search's check is run past `_guarded`, as its savepoints are: a write stands in for a read a full disk fails.
+    with pytest.raises(apsw.ConstraintError, match="aborted"):
+        connection.session.searched(
+            "SELECT 1 AS n", {}, "INSERT INTO t (v) VALUES ('abort')", (), lambda: ("SELECT 1 AS n", {})
+        )
+    with pytest.raises(DrivineError, match=ROLLED_BACK):
+        await run(connection, "INSERT INTO t (v) VALUES ('after')")
+    await connection.rollback_transaction()
+    assert await values(connection) == []
 
 
 async def test_a_rollback_of_a_transaction_ended_unseen_is_raised_and_one_with_nothing_open_is_not(connection):

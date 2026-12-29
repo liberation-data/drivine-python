@@ -252,3 +252,69 @@ def test_after_sqlite_ends_a_transaction_its_reads_cursors_compiled_writes_searc
     connection.rollback_transaction()
     assert values(connection) == []
     assert connection.query(QuerySpecification[Any](cypher_statement("MATCH (n:Kept) RETURN count(n)"))) == [0]
+
+
+def test_a_session_released_after_sqlite_ended_its_transaction_is_pooled_free_of_the_refusal(
+    provider: SqliteConnectionProvider,
+):
+    connection = provider.connect()
+    assert isinstance(connection, SqliteConnection)
+    session = connection.session
+    for statement in ABORTING:
+        run(connection, statement)
+    connection.start_transaction()
+    with pytest.raises(Exception, match="aborted"):
+        run(connection, "INSERT INTO t (v) VALUES ('abort')")
+    # Released with no rollback, as a unit of work whose commit failed leaves a connection.
+    connection.release()
+    again = provider.connect()
+    try:
+        assert isinstance(again, SqliteConnection)
+        assert again.session is session
+        assert values(again) == []
+    finally:
+        again.release()
+
+
+def test_a_commit_that_sqlite_turns_into_a_rollback_refuses_what_follows(connection):
+    assert isinstance(connection, SqliteConnection)
+    connection.start_transaction()
+    run(connection, "INSERT INTO t (v) VALUES ('a')")
+    # A commit hook that answers true has SQLite roll back in place of committing, as a full disk at the commit does.
+    connection.session.connection.set_commit_hook(lambda: True)
+    with pytest.raises(apsw.ConstraintError):
+        connection.commit_transaction()
+    connection.session.connection.set_commit_hook(None)
+    with pytest.raises(DrivineError, match=ROLLED_BACK):
+        run(connection, "INSERT INTO t (v) VALUES ('after')")
+    connection.rollback_transaction()
+    assert values(connection) == []
+
+
+@pytest.mark.parametrize("through_cursor", [False, True])
+def test_a_failure_at_a_later_row_that_has_sqlite_roll_the_transaction_back_refuses_what_follows(
+    connection, through_cursor: bool
+):
+    assert isinstance(connection, SqliteConnection)
+    raw = connection.session.connection
+
+    def aborting(value: int) -> int:
+        # Past the first row, so it fails as the rows are read and not as the statement is run, as an I/O error may.
+        if value > 1:
+            raw.execute("INSERT INTO t (v) VALUES ('abort')")
+        return value
+
+    raw.create_scalar_function("aborting", aborting, 1)
+    statement = "SELECT aborting(column1) AS n FROM (VALUES (1), (2))"
+    connection.start_transaction()
+    run(connection, "INSERT INTO t (v) VALUES ('a')")
+    with pytest.raises(apsw.ConstraintError, match="aborted"):
+        if through_cursor:
+            cursor = connection.open_cursor(CursorSpecification[Any](statement).batch_size(2))
+            cursor.__next__()
+        else:
+            run(connection, statement)
+    with pytest.raises(DrivineError, match=ROLLED_BACK):
+        run(connection, "INSERT INTO t (v) VALUES ('after')")
+    connection.rollback_transaction()
+    assert values(connection) == []

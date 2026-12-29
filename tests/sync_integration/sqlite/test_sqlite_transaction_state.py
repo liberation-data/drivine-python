@@ -201,3 +201,30 @@ def test_a_transaction_begun_and_committed_by_hand_is_taken_as_sqlite_has_it(con
     run(connection, "COMMIT")
     assert not connection.session.in_transaction
     assert values(connection) == ["a"]
+
+
+def test_after_sqlite_ends_a_transaction_its_reads_cursors_compiled_writes_searches_and_begin_are_refused(
+    connection,
+):
+    assert isinstance(connection, SqliteConnection)
+    session = connection.session
+    connection.start_transaction()
+    run(connection, "INSERT INTO t (v) VALUES ('a')")
+    before = connection.open_cursor(CursorSpecification[Any]("SELECT v FROM t").batch_size(1))
+    with pytest.raises(Exception, match="aborted"):
+        run(connection, "INSERT INTO t (v) VALUES ('abort')")
+    with pytest.raises(DrivineError, match=ROLLED_BACK):
+        run(connection, "SELECT v FROM t")
+    with pytest.raises(DrivineError, match=ROLLED_BACK):
+        before.__next__()
+    with pytest.raises(DrivineError, match=ROLLED_BACK):
+        connection.open_cursor(CursorSpecification[Any]("SELECT v FROM t"))
+    with pytest.raises(DrivineError, match=ROLLED_BACK):
+        connection.query(QuerySpecification[Any](cypher_statement("CREATE (n:Kept {id: 1}) RETURN n.id")))
+    with pytest.raises(DrivineError, match=ROLLED_BACK):
+        session.searched("SELECT 1 AS n", {}, "SELECT 1", ("SELECT 1",), lambda: ("SELECT 1 AS n", {}))
+    with pytest.raises(DrivineError, match=ROLLED_BACK):
+        connection.start_transaction()
+    connection.rollback_transaction()
+    assert values(connection) == []
+    assert connection.query(QuerySpecification[Any](cypher_statement("MATCH (n:Kept) RETURN count(n)"))) == [0]

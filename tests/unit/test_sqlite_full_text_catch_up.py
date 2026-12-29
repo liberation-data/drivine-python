@@ -455,13 +455,19 @@ class TestTheSession:
 
     @staticmethod
     def ended_by_sqlite(session: SqliteSession, monkeypatch: pytest.MonkeyPatch) -> None:
-        """The catch-up turned away as busy, SQLite having ended the transaction it ran in as it failed."""
+        """
+        The catch-up turned away as busy, SQLite having ended the transaction it ran in as it failed: seen by the
+        session as a statement of its own that fails so is, and kept as what ended it.
+        """
         execute = session.execute
+
+        def ended() -> Any:
+            session.connection.execute("ROLLBACK").close()
+            raise apsw.BusyError("database is locked")
 
         def busy_and_ended(statement: str, parameters: Any) -> Any:
             if statement == CATCH_UP[1]:
-                session.connection.execute("ROLLBACK").close()
-                raise apsw.BusyError("database is locked")
+                return session._guarded(ended)  # pyright: ignore[reportPrivateUsage]
             return execute(statement, parameters)
 
         monkeypatch.setattr(session, "execute", busy_and_ended)

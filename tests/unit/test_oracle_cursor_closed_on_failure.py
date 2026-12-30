@@ -4,6 +4,7 @@ closes its own: kept open by the failure, as a transaction keeps the one it roll
 statement on the server (liberation-data/drivine-python#691).
 """
 
+import asyncio
 from typing import Any
 
 import pytest
@@ -11,6 +12,7 @@ import pytest
 from drivine import cypher_statement
 from drivine.connection.oracle.oracle_connection import OracleConnection
 from drivine.cursor.cursor_specification import CursorSpecification
+from drivine.drivine_error import DrivineError
 from drivine.sync.connection.oracle.oracle_connection import OracleConnection as SyncOracleConnection
 
 pytestmark = pytest.mark.usefixtures("no_labelled_indexes")
@@ -91,3 +93,51 @@ async def test_a_cursor_whose_statement_opens_is_left_open_for_its_reads():
     connection = OracleConnection(session, None, "s", "cursor_unit", "db|me")
     await connection.open_cursor(CursorSpecification[Any](SQL))
     assert [it.closed for it in session.cursors] == [False]
+
+
+async def test_a_cursor_whose_parameters_fail_to_bind_is_closed():
+    session = Session("nothing")
+
+    async def createlob(kind: Any, value: str) -> Any:
+        raise Failure("bind")
+
+    session.createlob = createlob  # type: ignore[attr-defined]
+    connection = OracleConnection(session, None, "s", "cursor_unit", "db|me")
+    with pytest.raises(Failure, match="bind"):
+        await connection.open_cursor(CursorSpecification[Any]("SELECT $text FROM dual").bind({"text": "x" * 40_000}))
+    assert [it.closed for it in session.cursors] == [True]
+
+
+class Failing(Session):
+    """A session whose cursors' execute raises `error`."""
+
+    def __init__(self, error: BaseException) -> None:
+        super().__init__("nothing")
+        self.error = error
+
+    def cursor(self) -> Cursor:
+        error = self.error
+
+        class Raising(Cursor):
+            async def execute(self, statement: str, parameters: Any = None, **_: Any) -> None:
+                raise error
+
+        cursor = Raising(self)
+        self.cursors.append(cursor)
+        return cursor
+
+
+async def test_a_cursor_whose_statement_needs_the_graph_ensured_is_closed():
+    session = Failing(Failure('ORA-00904: "CURSOR_UNIT_LIST_TEXT": invalid identifier'))
+    connection = OracleConnection(session, None, "s", "cursor_unit", "db|me")
+    with pytest.raises(DrivineError, match="needs ensuring"):
+        await connection.open_cursor(CursorSpecification[Any](cypher_statement("MATCH (n:Claim) RETURN n.id")))
+    assert [it.closed for it in session.cursors] == [True]
+
+
+async def test_a_cursor_whose_execute_is_cancelled_is_closed():
+    session = Failing(asyncio.CancelledError())
+    connection = OracleConnection(session, None, "s", "cursor_unit", "db|me")
+    with pytest.raises(asyncio.CancelledError):
+        await connection.open_cursor(CursorSpecification[Any](SQL))
+    assert [it.closed for it in session.cursors] == [True]

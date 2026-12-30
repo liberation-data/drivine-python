@@ -128,8 +128,10 @@ class SqliteConnection(Connection):
 
     def release(self, error: BaseException | None = None) -> None:
         """
-        Closes each cursor still open, rolls back a transaction still open, and gives the connection back. A cursor not
-        read to its end holds the file as it was when it was opened, and the connection's next user would read that.
+        Closes each cursor still open, rolls back a transaction SQLite still has open, and gives the connection back. A
+        cursor not read to its end holds the file as it was when it was opened, and the connection's next user would
+        read that. The rollback runs however the cursors close, and a session SQLite is still in a transaction on is
+        closed rather than pooled (see SqliteSession.released), so none is given out again inside one.
         """
         if error is not None:
             logger.debug("Releasing SQLite connection %s with error: %s", self.session_id, error)
@@ -137,10 +139,11 @@ class SqliteConnection(Connection):
             cursors, self._cursors = self._cursors, []
             for cursor in cursors:
                 cursor.close()
-            if self.session.in_transaction:
-                concurrency.blocking(self.session.rollback, on=self.session.thread)
         finally:
-            self._release(self.session)
+            try:
+                concurrency.blocking(self.session.released, on=self.session.thread)
+            finally:
+                self._release(self.session)
 
 
 def _compiled(

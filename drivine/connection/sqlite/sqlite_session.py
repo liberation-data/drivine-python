@@ -107,11 +107,16 @@ class SqliteSession:
     - The log is synced at a checkpoint and not at each commit, as is safe with a write-ahead log: a commit may be lost
       to a power cut, and the file is never left corrupt.
 
-    Outside a transaction each statement commits as it runs. It is used by one caller at a time. Both APIs run each
-    call on `thread`, the connection's own, started with SESSION_STACK, so a regular expression is answered as deep
-    whichever thread asks. In the async API, a connection that waits for the file's lock keeps only its own thread
-    waiting, never one the connection holding the lock needs to finish, and a call made after one whose caller was
-    cancelled runs once that one has ended, never beside it.
+    Outside a transaction each statement commits as it runs. The session's account of its transaction is SQLite's own:
+    after each statement, begin, commit and rollback, whatever its outcome, apsw is asked whether SQLite is in a
+    transaction (see `_synced`). A transaction SQLite rolls back itself, as it does on a full disk, an I/O error, an
+    interrupted statement or a trigger's `RAISE(ROLLBACK, …)`, is over: each statement after it, and the commit, is
+    refused until it is rolled back (see `_refuse_ended`). Run on, they would each be committed at once, in autocommit,
+    and the rollback would undo none of them (liberation-data/drivine-python#689). It is used by one caller at a time.
+    Both APIs run each call on `thread`, the connection's own, started with SESSION_STACK, so a regular expression is
+    answered as deep whichever thread asks. In the async API, a connection that waits for the file's lock keeps only its
+    own thread waiting, never one the connection holding the lock needs to finish, and a call made after one whose
+    caller was cancelled runs once that one has ended, never beside it.
     """
 
     def __init__(self, path: str, busy_timeout: int = DEFAULT_BUSY_TIMEOUT) -> None:
@@ -144,16 +149,25 @@ class SqliteSession:
             self.connection.close()
             raise
         self._started: float | None = None
+        """When the open transaction began, or None where SQLite is in none, as it last told it (see `_synced`)."""
+        self._ended_by: BaseException | None = None
+        """The failure of the open transaction's statement that SQLite rolled the transaction back for, if it did."""
 
     @property
     def in_transaction(self) -> bool:
+        """Whether a transaction is open on the session, as SQLite last told it (see `_synced`)."""
         return self._started is not None
+
+    @property
+    def left_open(self) -> bool:
+        """Whether SQLite is in a transaction on the session now: one given back so is closed, never pooled."""
+        return bool(self.connection.in_transaction)
 
     def query(self, statement: str, parameters: Mapping[str, Any] | Sequence[Any]) -> list[dict[str, Any]]:
         """The rows the statement gives, each a dict of its columns: see `rows`."""
         found = self.execute(statement, parameters)
         try:
-            return rows(statement, found, found.cursor.fetchall())
+            return rows(statement, found, self._guarded(found.cursor.fetchall))
         finally:
             found.close()
 
@@ -171,6 +185,7 @@ class SqliteSession:
         statement that reads, then writes within it, as compiled Cypher's `drivine_cypher` does, would otherwise be
         turned away at once where another connection wrote after it began to read, without waiting for the lock.
         """
+        self._refuse_ended()
         if self.in_transaction:
             return run()
         self.begin()
@@ -216,10 +231,10 @@ class SqliteSession:
         one here; a caller's transaction that SQLite ended is gone, and the failure is raised, so as not to hide that.
         Any other failure rolls the search's own transaction or savepoint back, and is raised.
         """
+        self._refuse_ended()
         own = not self.in_transaction
         if own:
-            self.connection.execute("BEGIN DEFERRED").close()
-            self._started = time.monotonic()
+            self._guarded(lambda: self.connection.execute("BEGIN DEFERRED").close())
         else:
             self.connection.execute(f"SAVEPOINT {SEARCH_SAVEPOINT}").close()
         try:
@@ -229,7 +244,9 @@ class SqliteSession:
                 self.commit()
             else:
                 self.connection.execute(f"RELEASE {SEARCH_SAVEPOINT}").close()
-        except BaseException:
+        except BaseException as error:
+            # A failure SQLite rolled the caller's transaction back for is kept, and the rest of it refused.
+            self._synced(error)
             if own:
                 self.rollback()
             elif self.connection.in_transaction:
@@ -259,7 +276,8 @@ class SqliteSession:
                 if not own:
                     raise
                 # SQLite ended the search's own transaction: `without()` reads in a new one, which `searched` commits.
-                self.connection.execute("BEGIN DEFERRED").close()
+                self._ended_by = None
+                self._guarded(lambda: self.connection.execute("BEGIN DEFERRED").close())
             logger.debug("A search index's catch-up couldn't write (%s); the search runs without it.", error)
             replanned, values = without()
             return self.query(replanned, values)
@@ -298,38 +316,100 @@ class SqliteSession:
         sql, values = bindable(statement, parameters)
         cursor = self.connection.cursor()
         cursor.exec_trace = _one_statement(sql)
-        return Rows(cursor.execute(sql, values))
+        return Rows(self._guarded(lambda: cursor.execute(sql, values)))
 
     def fetch(self, statement: str, found: Rows, count: int) -> list[dict[str, Any]]:
         """The next `count` rows at most."""
-        return rows(statement, found, list(itertools.islice(found.cursor, count)))
+        return rows(statement, found, self._guarded(lambda: list(itertools.islice(found.cursor, count))))
 
     def begin(self) -> None:
-        """Opens a transaction, the file's write lock taken, waiting for it up to the busy timeout."""
-        self.connection.execute("BEGIN IMMEDIATE").close()
-        self._started = time.monotonic()
+        """
+        Opens a transaction, the file's write lock taken, waiting for it up to the busy timeout. Refused where SQLite
+        rolled the last one back itself, until that is rolled back.
+        """
+        self._guarded(lambda: self.connection.execute("BEGIN IMMEDIATE").close())
 
     def commit(self) -> None:
         """
-        Commits the open transaction. One SQLite refuses to commit, as it does one breaking a deferred foreign key, is
-        left open, for the caller to roll back.
+        Commits the open transaction: refused where SQLite rolled it back itself, which only a rollback ends. One SQLite
+        refuses to commit with the transaction still open, as it does one breaking a deferred foreign key, is left open,
+        for the caller to roll back.
         """
-        self.connection.execute("COMMIT").close()
-        self._ended()
+        self._guarded(lambda: self.connection.execute("COMMIT").close())
 
     def rollback(self) -> None:
         """
-        Rolls the open transaction back. A `ROLLBACK` refused because SQLite has already rolled the transaction back, as
-        it does on a full disk or an interrupted statement, has nothing left to undo.
+        Rolls the open transaction back. One SQLite already rolled back, as it does on a full disk or an interrupted
+        statement, is over: the failure that ended it was given by the statement that failed, and this ends it here
+        too. A `ROLLBACK` that fails otherwise is raised, "no transaction is active" too, while a transaction is open:
+        something ended it that no statement of this session's told it of. Outside one, as after a commit that ended
+        it, there is nothing open to roll back.
         """
+        ended, self._ended_by = self._ended_by is not None, None
         try:
-            self.connection.execute("ROLLBACK").close()
-        except apsw.Error:
-            if self.connection.in_transaction:
+            if not ended or self.connection.in_transaction:
+                self.connection.execute("ROLLBACK").close()
+        except apsw.Error as error:
+            if self._started is not None or "no transaction is active" not in str(error):
                 raise
         finally:
-            if not self.connection.in_transaction:
-                self._ended()
+            # A rollback that failed with SQLite still in the transaction leaves it open, for release to end.
+            self._synced()
+
+    def released(self) -> None:
+        """
+        Ends what the session holds as it is given back: a transaction SQLite still has open, as one whose work, commit
+        or rollback failed may leave it, is rolled back, so the file's lock goes with it. Where that fails, SQLite is
+        still in it, and the session is closed rather than pooled (see `left_open`).
+        """
+        self._ended_by = None
+        if self.connection.in_transaction:
+            try:
+                self.connection.execute("ROLLBACK").close()
+            except apsw.Error as error:
+                logger.warning("Rolling back a SQLite transaction as its connection was released failed: %s", error)
+        self._synced()
+
+    def _guarded(self, run: Callable[[], T]) -> T:
+        """
+        What `run` gives, refused where SQLite has rolled the open transaction back itself, with the session's account
+        of its transaction brought into step with SQLite's after it, whatever its outcome (see `_synced`). Where it
+        fails in a transaction and SQLite is in none, SQLite rolled the transaction back for the failure, which is kept,
+        and each statement after it, and the commit, is refused until it is rolled back. One that succeeds and leaves
+        SQLite in a transaction, or out of one, as the user's own `BEGIN` or `COMMIT` does, is taken as it is.
+        """
+        self._refuse_ended()
+        try:
+            done = run()
+        except BaseException as error:
+            self._synced(error)
+            raise
+        self._synced()
+        return done
+
+    def _synced(self, failure: BaseException | None = None) -> None:
+        """
+        Brings the session's account of its transaction into step with SQLite's own, as apsw tells it. Where SQLite is
+        in a transaction, the session is; where it is in none, the transaction the session had open has ended, and its
+        long hold of the write lock is logged. A `failure` that ended it, as SQLite rolls a transaction back itself for
+        a full disk, is kept, and the rest of the unit of work refused (see `_refuse_ended`).
+        """
+        if self.connection.in_transaction:
+            if self._started is None:
+                self._started = time.monotonic()
+            return
+        if self._started is not None and failure is not None:
+            self._ended_by = failure
+        self._ended()
+
+    def _refuse_ended(self) -> None:
+        """Refuses a statement, or the commit, of a transaction SQLite rolled back itself, naming why it did."""
+        if self._ended_by is not None:
+            raise DrivineError(
+                "The SQLite transaction was rolled back by SQLite when a statement of it failed "
+                f"({self._ended_by}), so nothing it wrote is kept. Roll it back to end it, and run the unit of work "
+                "again."
+            ) from self._ended_by
 
     def ensure(self, graph: SqliteGraph) -> None:
         """

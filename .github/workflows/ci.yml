@@ -161,8 +161,10 @@ jobs:
   oracle-part:
     name: test (Oracle, ${{ matrix.part }})
     runs-on: ubuntu-latest
-    # A part took 19 to 25 minutes on spec v0.58.0, and the third 28 to past 30 on v0.59.0's cases.
-    timeout-minutes: 45
+    # A part took 19 to 25 minutes on spec v0.58.0, and the third 28 to past 30 on v0.59.0's cases. Balanced again by
+    # the durations of spec v0.71.0's run, each part's tests take about 21 minutes, with the Oracle image to pull and
+    # start first; the limit leaves room for a slow runner (drivine-python#696).
+    timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:

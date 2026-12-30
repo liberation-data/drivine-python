@@ -20,7 +20,9 @@ await pm.execute(spec)                   # no results
 
 - A node or relationship comes back as its properties, and Neo4j's dates and times as the standard library's.
 - A row of one column is its value, and a row of several is a list.
-- A failed statement raises `DrivineError`, which holds the specification, and the database's error as its cause.
+- A failed statement raises `DrivineError`, which holds the specification, and the database's error as its cause. So
+  does a connection that fails to open for it, or a transaction that fails to begin for it, such as SQLite's
+  `apsw.BusyError` at `BEGIN IMMEDIATE`; a failed commit's `DrivineError` gives the database's text too.
 
 ### Cypher on Postgres, Oracle and SQLite
 

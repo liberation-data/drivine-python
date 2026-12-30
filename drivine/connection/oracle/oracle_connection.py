@@ -120,14 +120,21 @@ class OracleConnection(Connection):
             )
         self.connection.autocommit = not self._in_transaction
         cursor = self.connection.cursor()
-        cursor.arraysize = spec.batch
-        bindable = await self._bindable(compiled.parameters, cursor)
-        statement = _apart(compiled.statement, bindable)
-        _prepare(cursor, statement, sql is not finalized)
         try:
-            await cursor.execute(statement, bindable, fetch_lobs=False)
-        except Exception as error:
-            self._raise_missing(error, sql is not finalized)
+            cursor.arraysize = spec.batch
+            bindable = await self._bindable(compiled.parameters, cursor)
+            statement = _apart(compiled.statement, bindable)
+            _prepare(cursor, statement, sql is not finalized)
+            try:
+                await cursor.execute(statement, bindable, fetch_lobs=False)
+            except Exception as error:
+                self._raise_missing(error, sql is not finalized)
+                raise
+        except BaseException:
+            # A cursor whose statement didn't open is closed here, as `query` closes its own: kept by the failure's
+            # traceback, as a transaction keeps the failure it rolls back for, it would hold its statement open on the
+            # server until the failure went (liberation-data/drivine-python#691).
+            cursor.close()
             raise
         return OracleCursor(
             finalized, cursor, self.result_mapper, finalized.store_layout, compiled=sql is not finalized

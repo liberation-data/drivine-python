@@ -8,6 +8,7 @@ driver's error through `DrivineError.with_root_cause`, as a failed statement rai
 
 from __future__ import annotations
 
+import time
 from types import SimpleNamespace
 from typing import Any
 
@@ -295,4 +296,38 @@ def test_a_neo4j_error_of_a_driver_before_gqlstates_says_its_code_alone() -> Non
         None,
         (),
         "Neo.ClientError.Statement.ArithmeticError",
+    )
+
+
+def test_oracles_unique_constraint_error_is_neo4js_whatever_value_its_detail_line_quotes() -> None:
+    # Oracle 23ai's ORA-00001 quotes the row it was broken with before its call stack (ORA-03301), any text a property
+    # holds: the store raised the error itself, so no code is read in it.
+    text = (
+        "ORA-00001: unique constraint (DRIVINE.DRIVINE_UQ_P_K) violated on table DRIVINE.DRIVINE_NODE columns "
+        "(SYS_NC00012$)\nORA-03301: (ORA-00001 details) row with column values (SYS_NC00012$:'22G03>22N01|x') "
+        "already exists\nORA-06512: at line 5"
+    )
+    error = raised(oracle_error("ORA-00001", text))
+    assert (error.gql_status, error.gql_causes) == ("22N79", ("22N80",))
+    assert error.neo4j_code == "Neo.ClientError.Schema.ConstraintValidationFailed"
+    assert error.failure is not None and error.failure.message is None
+
+
+def test_a_long_run_of_white_space_in_a_stores_error_is_read_in_time() -> None:
+    # A value a failure names may be any text: a run of white space before no context, nor before Oracle's help link,
+    # is read once, not once from each of its characters.
+    spaces = " " * 200_000
+    started = time.monotonic()
+    assert carried(f"no code{spaces}x") is None
+    found = carried(f"22N38>22N01|abs() takes a number, as in Neo4j, not a text: a{spaces}b")
+    assert time.monotonic() - started < 2
+    assert found is not None and found.message.endswith(f"a{spaces}b")
+
+
+def test_a_failures_message_keeps_every_line_of_the_value_it_names() -> None:
+    error = DrivineError.failing("22N38>22N01|abs() takes a number, as in Neo4j, not a text: first\nsecond")
+    assert str(error) == "abs() takes a number, as in Neo4j, not a text: first\nsecond"
+    text = 'invalid input syntax for type integer: "22N38>22N03|left() takes a length from 0, as in Neo4j: a\nb"'
+    assert str(raised(postgres_error(psycopg.errors.InvalidTextRepresentation, text, text))) == (
+        "left() takes a length from 0, as in Neo4j: a\nb"
     )

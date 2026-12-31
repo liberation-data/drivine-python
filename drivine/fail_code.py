@@ -153,9 +153,14 @@ class Carried:
         return self.code.gql_causes
 
 
+_CONTEXT_AT_RUN = re.compile(r"(?<!\s)" + CONTEXT.pattern)
+"""`CONTEXT`, tried only where a run of white space starts, which finds the same context first: tried from each of a
+run's characters, a long run before no context, as a value a failure names may hold, is read once for each of them."""
+
+
 def before_context(text: str) -> str:
     """The error's text up to its context, which a code is never read in (`CONTEXT`)."""
-    found = CONTEXT.search(text)
+    found = _CONTEXT_AT_RUN.search(text)
     return text[: found.start()] if found else text
 
 
@@ -176,8 +181,9 @@ def carried(text: str) -> Carried | None:
     return None
 
 
-_ORACLE_HELP = re.compile(r"\s+(?:Help: )?https://docs\.oracle\.com/\S*$")
-"""The link to Oracle's help that Oracle 23ai writes after an error's lines, on a line of its own or on the same."""
+_ORACLE_HELP = re.compile(r"(?<!\s)\s+(?:Help: )?https://docs\.oracle\.com/\S*$")
+"""The link to Oracle's help that Oracle 23ai writes after an error's lines, on a line of its own or on the same: tried
+only where a run of white space starts, as `_CONTEXT_AT_RUN` is."""
 
 _CLOSING = {'"': '"', "(": ")"}
 """The mark a carrier closes the failure's text with, by the one it opens it with: Postgres's cast quotes it."""
@@ -185,10 +191,11 @@ _CLOSING = {'"': '"', "(": ")"}
 
 def _message(head: str, match: re.Match[str]) -> str:
     """
-    The failure's message, the text after its code's bar: its first line, as a carrier writes more after it (Oracle's
-    help link), without the mark a carrier closes the text with where it opens it with one.
+    The failure's message, the text after its code's bar, every line of it, as the value a message names may hold more
+    than one: without the help link Oracle writes after it, nor the mark a carrier closes the text with where it opens
+    it with one.
     """
-    message = _ORACLE_HELP.sub("", head[match.end() :].split("\n", 1)[0]).rstrip()
+    message = _ORACLE_HELP.sub("", head[match.end() :]).rstrip()
     opened = head[match.start(1) - 1] if match.start(1) > 0 else ""
     closing = _CLOSING.get(opened)
     return message[:-1] if closing is not None and message.endswith(closing) else message
@@ -219,16 +226,17 @@ class Failure:
 def failure_of(error: BaseException) -> Failure | None:
     """
     The failure `error` and the errors beneath it (`__cause__`, then `__context__`) say, nearest first: one a
-    DrivineError holds already, a Neo4j driver error's own GQLSTATE, causes and code, the code a SQL store's error
-    carries in its text (`carried`), or the code a SQL store's own error maps to (`native`). None where none does: the
-    store's own error, raised as it is. A graph engine's failure holds what its driver reports and no more: Neo4j's its
-    driver's fields, FalkorDB's and the others' none.
+    DrivineError holds already, a Neo4j driver error's own GQLSTATE, causes and code, the code a SQL store's own error
+    maps to (`native`), or the code a SQL store's error carries in its text (`carried`). A store's own error is no
+    carrier, so its text is not read for a code: Oracle's ORA-00001 quotes the row that broke the constraint, any text.
+    None where none does: the store's own error, raised as it is. A graph engine's failure holds what its driver
+    reports and no more: Neo4j's its driver's fields, FalkorDB's and the others' none.
     """
     for it in _chain(error):
         held = getattr(it, "failure", None)
         if isinstance(held, Failure):
             return held
-        found = _neo4j(it) or _carried_by(it) or _native(it)
+        found = _neo4j(it) or _native(it) or _carried_by(it)
         if found is not None:
             return found
     return None

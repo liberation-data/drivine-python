@@ -34,10 +34,11 @@ await pm.execute(spec)                   # no results
   | `gql_causes` | the GQLSTATE of each cause beneath it, outermost first | `("22N28",)` |
   | `neo4j_code` | Neo4j's error code | `"Neo.ClientError.Statement.ArithmeticError"` |
 
-  On Neo4j they are its driver's. On Postgres, Oracle and SQLite they are the code the compiled statement's failure
-  carries, as Neo4j gives it for the same statement over the same row, and the message is the compiler's words without
-  the code. A few of the store's own errors map to Neo4j's too: a division by zero, a uniqueness constraint broken, and
-  a regular expression or a date's text the store can't read.
+  On Neo4j they are its driver's, and on Memgraph, which shares the driver: Memgraph gives no GQLSTATE, so there
+  `gql_status` is the driver's general `"50N42"` and `neo4j_code` Memgraph's own code. On Postgres, Oracle and SQLite
+  they are the code the compiled statement's failure carries, as Neo4j gives it for the same statement over the same
+  row, and the message is the compiler's words without the code. A few of the store's own errors map to Neo4j's too: a
+  division by zero, a uniqueness constraint broken, and a regular expression or a date's text the store can't read.
 
   Where the store can't hold a value Neo4j gives, or the compiler can't work it out on it yet, `gql_status` is
   `"DRIVINE_NOT_HELD"`, Drivine's own, and `neo4j_code` is None: it is no Neo4j error. Any other error holds None and

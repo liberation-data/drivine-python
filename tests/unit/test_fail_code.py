@@ -362,3 +362,25 @@ def test_a_value_that_holds_white_space_other_than_ascii_s_before_a_context_word
 def test_a_code_a_carrier_puts_in_parentheses_says_its_message_without_the_closing_one() -> None:
     found = carried("[SQLITE_ERROR] SQL error or missing database (22012>22N28|/ by zero)")
     assert found is not None and (found.code.code, found.message) == ("22012>22N28", "/ by zero")
+
+
+def test_errors_that_cause_each_other_are_each_read_once() -> None:
+    first, second = ValueError("first"), ValueError("second")
+    first.__cause__, second.__cause__ = second, first
+    assert failure_of(first) is None
+
+
+def test_on_memgraph_the_fields_are_the_neo4j_driver_s_for_a_server_that_gives_no_gqlstate() -> None:
+    # Memgraph's server gives its own error code and no GQLSTATE: the driver it shares with Neo4j gives its general one.
+    memgraph = Neo4jError._hydrate_neo4j(  # pyright: ignore[reportPrivateUsage]
+        code="Memgraph.ClientError.MemgraphError.MemgraphError", message="22012>22N28|/ by zero"
+    )
+    error = raised(memgraph)
+    assert (error.gql_status, error.gql_causes) == ("50N42", ())
+    assert error.neo4j_code == "Memgraph.ClientError.MemgraphError.MemgraphError"
+    assert str(error) == str(memgraph)
+
+
+def test_an_oracle_error_with_no_arguments_says_no_failure() -> None:
+    error = raised(oracledb.DatabaseError())
+    assert (error.gql_status, error.gql_causes, error.neo4j_code) == (None, (), None)

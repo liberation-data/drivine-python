@@ -16,10 +16,11 @@ class DrivineError(Exception):
     Where the statement failed as Neo4j fails it, it says so alike on every store, Neo4j's and the SQL stores
     (liberation-data/drivine-cypher-spec#1019): `gql_status`, Neo4j's GQLSTATE (`22012`), `gql_causes`, the GQLSTATE of
     each cause beneath it (`("22N28",)`), and `neo4j_code`, Neo4j's error code
-    (`Neo.ClientError.Statement.ArithmeticError`). On Neo4j they are its driver's; on a SQL store they are the code a
-    compiled statement's failure carries, or that the store's own error maps to (see drivine.fail_code). Where the store
-    can't hold a value Neo4j gives, or the compiler can't work it out on it yet, `gql_status` is `DRIVINE_NOT_HELD`,
-    Drivine's own, and `neo4j_code` is None: it is no Neo4j error. For any other error each is None, or empty.
+    (`Neo.ClientError.Statement.ArithmeticError`). On Neo4j they are its driver's, and on Memgraph, which shares it,
+    the driver's general `50N42` with Memgraph's own code; on a SQL store they are the code a compiled statement's
+    failure carries, or that the store's own error maps to (see drivine.fail_code). Where the store can't hold a value
+    Neo4j gives, or the compiler can't work it out on it yet, `gql_status` is `DRIVINE_NOT_HELD`, Drivine's own, and
+    `neo4j_code` is None: it is no Neo4j error. For any other error each is None, or empty.
     `failure` holds the three, and the compiler's message where the failure carried its code, so an error made of this
     one keeps them (see drivine.fail_code.Failure); None where there are none.
     """

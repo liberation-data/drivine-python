@@ -149,6 +149,7 @@ class Carried:
 
     @property
     def gql_causes(self) -> tuple[str, ...]:
+        """The GQLSTATE of each cause beneath the failure, outermost first: the code's, so none for DRIVINE_NOT_HELD."""
         return self.code.gql_causes
 
 
@@ -234,29 +235,36 @@ def failure_of(error: BaseException) -> Failure | None:
 
 
 def _chain(error: BaseException) -> list[BaseException]:
-    """`error` and those beneath it, each once: its cause, else the error it was raised while handling."""
+    """
+    `error` and those beneath it, each once, as Python shows them: its cause, else the error it was raised while
+    handling, unless it was raised `from None`, which hides that one.
+    """
     out: list[BaseException] = []
     at: BaseException | None = error
     while at is not None and all(at is not it for it in out):
         out.append(at)
-        at = at.__cause__ or at.__context__
+        at = at.__cause__ if at.__cause__ is not None or at.__suppress_context__ else at.__context__
     return out
 
 
 def _neo4j(error: BaseException) -> Failure | None:
-    """A Neo4j driver error's GQLSTATE, the GQLSTATE of each cause beneath it, and its Neo4j error code."""
+    """
+    A Neo4j driver error's GQLSTATE, the GQLSTATE of each cause beneath it, and its Neo4j error code. A driver before
+    5.26 gives no GQLSTATE, so there only the code is said.
+    """
     try:
-        from neo4j.exceptions import GqlError, Neo4jError
-    except ImportError:  # pragma: no cover: the driver is a dependency
+        from neo4j.exceptions import Neo4jError
+    except ImportError:  # pragma: no cover: the driver is an extra, drivine[neo4j]; without it no error is its
         return None
     if not isinstance(error, Neo4jError):
         return None
     causes: list[str] = []
     cause = error.__cause__
-    while isinstance(cause, GqlError):
-        causes.append(cause.gql_status)
-        cause = cause.__cause__
-    return Failure(error.gql_status, tuple(causes), error.code)
+    while isinstance(getattr(cause, "gql_status", None), str):
+        causes.append(cause.gql_status)  # type: ignore[union-attr]
+        cause = cause.__cause__  # type: ignore[union-attr]
+    status = getattr(error, "gql_status", None)
+    return Failure(status if isinstance(status, str) else None, tuple(causes), error.code)
 
 
 def _carried_by(error: BaseException) -> Failure | None:

@@ -22,7 +22,9 @@ await pm.execute(spec)                   # no results
 - A row of one column is its value, and a row of several is a list.
 - A failed statement raises `DrivineError`, which holds the specification, and the database's error as its cause. So
   does a connection that fails to open for it, or a transaction that fails to begin for it, such as SQLite's
-  `apsw.BusyError` at `BEGIN IMMEDIATE`; a failed commit's `DrivineError` gives the database's text too.
+  `apsw.BusyError` at `BEGIN IMMEDIATE`; a failed commit's `DrivineError` gives the database's text too, and says
+  which of Neo4j's failures it was, as a statement's does: on Neo4j a node deleted that still has relationships fails
+  as the transaction commits.
 - A statement that fails as Neo4j fails it says which failure it was, on every store, by three fields of its
   `DrivineError`:
 

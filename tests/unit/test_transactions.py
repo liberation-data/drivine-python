@@ -1,6 +1,7 @@
 import asyncio
 
 import pytest
+from neo4j.exceptions import Neo4jError
 
 from drivine import (
     DrivineError,
@@ -13,7 +14,7 @@ from drivine import (
 )
 from drivine.manager.delegating_persistence_manager import DelegatingPersistenceManager
 from drivine.manager.non_transactional_persistence_manager import NonTransactionalPersistenceManager
-from tests.unit.fakes import FakeProvider
+from tests.unit.fakes import FakeConnection, FakeProvider
 
 
 def spec(text: str) -> QuerySpecification[str]:
@@ -146,6 +147,27 @@ class TestTransactional:
             "first:commit",
             "second:commit",
         ]
+
+    async def test_a_failure_neo4j_raises_as_it_commits_says_its_code(self, provider, monkeypatch):
+        # Neo4j fails a node deleted that still has relationships as the transaction commits, not as the statement runs.
+        failure = Neo4jError._hydrate_gql(  # pyright: ignore[reportPrivateUsage]
+            gql_status="G1001",
+            message="Cannot delete node<0>, because it still has relationships.",
+            description="constraint",
+            neo4j_code="Neo.ClientError.Schema.ConstraintValidationFailed",
+            diagnostic_record={"_classification": "CLIENT_ERROR"},
+        )
+
+        async def commit(_: FakeConnection) -> None:
+            raise failure
+
+        monkeypatch.setattr(FakeConnection, "commit_transaction", commit)
+        with pytest.raises(DrivineError, match="Committing transaction .* failed") as raised:
+            async with transaction():
+                await TransactionalPersistenceManager(provider, "default").query(spec("a"))
+        assert (raised.value.gql_status, raised.value.gql_causes) == ("G1001", ())
+        assert raised.value.neo4j_code == "Neo.ClientError.Schema.ConstraintValidationFailed"
+        assert raised.value.__cause__ is failure
 
     def test_refuses_a_sync_function(self):
         with pytest.raises(TypeError, match="takes an async function"):

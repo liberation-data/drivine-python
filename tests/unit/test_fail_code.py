@@ -135,6 +135,16 @@ def test_postgres_reads_the_code_inside_the_cast_s_quotes() -> None:
     assert error.gql_status == "22N38"
 
 
+def test_a_driver_error_with_no_server_message_is_read_by_its_text() -> None:
+    # psycopg's diag has no primary message, nor python-oracledb's argument a message, for an error made by hand.
+    for given in (
+        psycopg.errors.InvalidTextRepresentation("22N38>22N03|left() takes a length from 0, as in Neo4j. -1"),
+        oracledb.DatabaseError("ORA-20419: 22N38>22N03|left() takes a length from 0, as in Neo4j. -1"),
+    ):
+        error = raised(given)
+        assert (str(error), error.gql_status) == ("left() takes a length from 0, as in Neo4j. -1", "22N38")
+
+
 @pytest.mark.parametrize(
     ("kind", "text", "code", "neo4j"),
     [
@@ -253,3 +263,36 @@ def test_each_code_is_its_chain_of_gqlstates() -> None:
     for code in CODES.values():
         assert ">".join((code.gql_status, *code.gql_causes)) == code.code
     assert carried("a 22G03>22N01 word, no bar") is None
+
+
+def test_an_error_raised_from_none_hides_the_one_it_was_raised_while_handling() -> None:
+    try:
+        try:
+            raise apsw.SQLError("drivine_fail: 22012>22N28|/ by zero")
+        except apsw.SQLError:
+            raise ValueError("another failure") from None
+    except ValueError as error:
+        assert failure_of(error) is None
+
+
+def test_an_error_raised_while_handling_one_reads_the_one_it_handled() -> None:
+    try:
+        try:
+            raise apsw.SQLError("drivine_fail: 22012>22N28|/ by zero")
+        except apsw.SQLError:
+            raise ValueError("another failure")  # noqa: B904
+    except ValueError as error:
+        found = failure_of(error)
+        assert found is not None and found.gql_status == "22012"
+
+
+def test_a_neo4j_error_of_a_driver_before_gqlstates_says_its_code_alone() -> None:
+    # Drivers before 5.26 give a Neo4jError its code and no GQLSTATE.
+    older = type("Neo4jError", (Neo4jError,), {"gql_status": None, "code": "Neo.ClientError.Statement.ArithmeticError"})
+    found = failure_of(older("/ by zero"))
+    assert found is not None
+    assert (found.gql_status, found.gql_causes, found.neo4j_code) == (
+        None,
+        (),
+        "Neo.ClientError.Statement.ArithmeticError",
+    )

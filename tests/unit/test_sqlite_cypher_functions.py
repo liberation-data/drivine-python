@@ -110,6 +110,13 @@ def test_fail_fails_the_statement_with_its_text(db: Database):
     assert db.one("CASE WHEN 1 = 0 THEN drivine_fail('never') ELSE 'fine' END") == "fine"
 
 
+def test_fail_raises_the_code_its_text_carries_with_the_message_after_the_bar(db: Database):
+    raised = db.fails("SELECT drivine_fail('22N38>22N03|round() takes a precision of 0 or more, as in Neo4j: -1')")
+    assert isinstance(raised, DrivineError) and str(raised) == "round() takes a precision of 0 or more, as in Neo4j: -1"
+    assert (raised.gql_status, raised.gql_causes) == ("22N38", ("22N03",))
+    assert raised.neo4j_code == "Neo.ClientError.Statement.ArgumentError"
+
+
 class TestCypher:
     @staticmethod
     def steps(*given: dict[str, Any]) -> str:
@@ -235,12 +242,21 @@ class TestCypher:
             f"SELECT drivine_cypher('{self.steps(self.SET, self.INSERT, {'op': 'raise', 'message': 'no'})}', '{{}}')"
         )
         assert isinstance(raised, DrivineError) and str(raised) == "no"
+        assert raised.gql_status is None
         assert self.count(graph) == 0
         jumped = graph.fails(f"SELECT drivine_cypher('{self.steps(self.SET, self.INSERT, {'op': 'jump'})}', '{{}}')")
         assert "no step jump" in str(jumped)
         assert self.count(graph) == 0
         assert graph.one(f"drivine_cypher('{self.steps(self.SET, self.INSERT, self.RETURNED)}', '{{}}')") == "[1]"
         assert self.count(graph) == 1
+
+    def test_a_raise_step_raises_the_code_its_message_carries(self, graph: Database):
+        message = "G1001|A node is deleted that still has relationships: delete them first, or DETACH DELETE it."
+        raised = graph.fails(f"SELECT drivine_cypher('{self.steps({'op': 'raise', 'message': message})}', '{{}}')")
+        assert isinstance(raised, DrivineError)
+        assert str(raised) == "A node is deleted that still has relationships: delete them first, or DETACH DELETE it."
+        assert (raised.gql_status, raised.gql_causes) == ("G1001", ())
+        assert raised.neo4j_code == "Neo.ClientError.Schema.ConstraintValidationFailed"
 
     def test_undoes_its_steps_within_a_transaction_and_leaves_the_transaction_open(self, graph: Database):
         graph.connection.execute("BEGIN")

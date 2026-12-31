@@ -276,15 +276,19 @@ def test_an_error_raised_from_none_hides_the_one_it_was_raised_while_handling() 
         assert failure_of(error) is None
 
 
-def test_an_error_raised_while_handling_one_reads_the_one_it_handled() -> None:
+def test_an_error_raised_while_handling_another_failure_says_its_own() -> None:
+    # A statement that fails while the caller handles an earlier failure, in an `except` block, is raised with that one
+    # as its `__context__`: it is no cause of the new one, whose code and message are its own.
     try:
-        try:
-            raise apsw.SQLError("drivine_fail: 22012>22N28|/ by zero")
-        except apsw.SQLError:
-            raise ValueError("another failure")  # noqa: B904
-    except ValueError as error:
-        found = failure_of(error)
-        assert found is not None and found.gql_status == "22012"
+        raise DrivineError.failing("22012>22N28|/ by zero")
+    except DrivineError:
+        error = raised(apsw.SQLError("SQLError: no such table: t"))
+    assert (str(error), error.gql_status, error.gql_causes, error.neo4j_code) == (
+        "SQLError: no such table: t",
+        None,
+        (),
+        None,
+    )
 
 
 def test_a_neo4j_error_of_a_driver_before_gqlstates_says_its_code_alone() -> None:
@@ -331,3 +335,16 @@ def test_a_failures_message_keeps_every_line_of_the_value_it_names() -> None:
     assert str(raised(postgres_error(psycopg.errors.InvalidTextRepresentation, text, text))) == (
         "left() takes a length from 0, as in Neo4j: a\nb"
     )
+
+
+@pytest.mark.parametrize(
+    "value", ["a\nDETAIL:  b", "a ORA-06512: at line 5", "a\n  Where: b", "a https://docs.oracle.com/error-help/db/x/"]
+)
+def test_a_message_the_store_hands_on_alone_keeps_a_value_that_reads_like_a_stores_context(value: str) -> None:
+    # SQLite's error has no context, nor Postgres's primary message: a value the failure names that reads like one is
+    # the message's, and Oracle's help link too.
+    message = f"abs() takes a number, as in Neo4j, not a text: {value}"
+    assert str(DrivineError.failing(f"22N38>22N01|{message}")) == message
+    assert str(raised(apsw.SQLError(f"SQLError: drivine_abs: 22N38>22N01|{message}"))) == message
+    text = f'invalid input syntax for type integer: "22N38>22N01|{message}"'
+    assert str(raised(postgres_error(psycopg.errors.InvalidTextRepresentation, text, text))) == message

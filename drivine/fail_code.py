@@ -164,20 +164,22 @@ def before_context(text: str) -> str:
     return text[: found.start()] if found else text
 
 
-def carried(text: str) -> Carried | None:
+def carried(text: str, context: bool = True) -> Carried | None:
     """
     The code `text`, a store's error, carries: the first match of `PATTERN` before the error's context whose code is
     one of `CODES`, as a word of five capitals before a bar that is none of them is no code. Neo4j's error code is the
     one the text gives after the code, else the code's own; DRIVINE_NOT_HELD has none, whatever a text gives. The
-    message is the text after the bar, without the quote a cast's error closes the failure's text with.
+    message is the text after the bar, without the quote a cast's error closes the failure's text with. `context`
+    False where `text` is the error's message alone, as SQLite's and Postgres's primary message are: then no part of it
+    is context, nor Oracle's help link, and a value the message names that reads like one is kept.
     """
-    head = before_context(text)
+    head = before_context(text) if context else text
     for match in PATTERN.finditer(head):
         code = CODES.get(match.group(1))
         if code is None:
             continue
         neo4j = None if code.code == NOT_HELD else (match.group(2) or code.neo4j)
-        return Carried(code, neo4j, _message(head, match))
+        return Carried(code, neo4j, _message(head, match, context))
     return None
 
 
@@ -189,13 +191,13 @@ _CLOSING = {'"': '"', "(": ")"}
 """The mark a carrier closes the failure's text with, by the one it opens it with: Postgres's cast quotes it."""
 
 
-def _message(head: str, match: re.Match[str]) -> str:
+def _message(head: str, match: re.Match[str], context: bool) -> str:
     """
     The failure's message, the text after its code's bar, every line of it, as the value a message names may hold more
     than one: without the help link Oracle writes after it, nor the mark a carrier closes the text with where it opens
     it with one.
     """
-    message = _ORACLE_HELP.sub("", head[match.end() :]).rstrip()
+    message = (_ORACLE_HELP.sub("", head[match.end() :]) if context else head[match.end() :]).rstrip()
     opened = head[match.start(1) - 1] if match.start(1) > 0 else ""
     closing = _CLOSING.get(opened)
     return message[:-1] if closing is not None and message.endswith(closing) else message
@@ -225,7 +227,7 @@ class Failure:
 
 def failure_of(error: BaseException) -> Failure | None:
     """
-    The failure `error` and the errors beneath it (`__cause__`, then `__context__`) say, nearest first: one a
+    The failure `error` and the errors that caused it (`__cause__`) say, nearest first: one a
     DrivineError holds already, a Neo4j driver error's own GQLSTATE, causes and code, the code a SQL store's own error
     maps to (`native`), or the code a SQL store's error carries in its text (`carried`). A store's own error is no
     carrier, so its text is not read for a code: Oracle's ORA-00001 quotes the row that broke the constraint, any text.
@@ -244,14 +246,15 @@ def failure_of(error: BaseException) -> Failure | None:
 
 def _chain(error: BaseException) -> list[BaseException]:
     """
-    `error` and those beneath it, each once, as Python shows them: its cause, else the error it was raised while
-    handling, unless it was raised `from None`, which hides that one.
+    `error` and those that caused it, each once. Not the error it was raised while handling (`__context__`), which is
+    no cause of it: a statement that fails while the caller handles an earlier failure would say that one's code and
+    message. Drivine raises each error it makes of another `from` it (ruff's B904).
     """
     out: list[BaseException] = []
     at: BaseException | None = error
     while at is not None and all(at is not it for it in out):
         out.append(at)
-        at = at.__cause__ if at.__cause__ is not None or at.__suppress_context__ else at.__context__
+        at = at.__cause__
     return out
 
 
@@ -281,17 +284,18 @@ def _carried_by(error: BaseException) -> Failure | None:
     Only the SQL stores' drivers' errors are read so: a graph engine's failure is its driver's, and Drivine makes up no
     code for it.
     """
+    context = True
     if _of(error, "psycopg"):
         primary = getattr(getattr(error, "diag", None), "message_primary", None)
-        text = primary if isinstance(primary, str) else str(error)
+        text, context = (primary, False) if isinstance(primary, str) else (str(error), True)
     elif _of(error, "oracledb"):
         given = getattr(error.args[0], "message", None) if error.args else None
         text = given if isinstance(given, str) else str(error)
     elif _of(error, "apsw"):
-        text = str(error)
+        text, context = str(error), False
     else:
         return None
-    found = carried(text)
+    found = carried(text, context)
     return None if found is None else Failure(found.gql_status, found.gql_causes, found.neo4j, found.message)
 
 

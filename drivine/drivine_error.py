@@ -45,7 +45,7 @@ class DrivineError(Exception):
         program's `raise` message: the message after the code it carries, with the code's GQLSTATE, causes and Neo4j
         error code; or the text as it is, where it carries none.
         """
-        found = None if text is None else carried(text)
+        found = None if text is None else carried(text, context=False)
         if found is None:
             return cls(text)
         return cls(found.message, failure=Failure(found.gql_status, found.gql_causes, found.neo4j, found.message))

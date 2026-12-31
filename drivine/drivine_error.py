@@ -20,6 +20,8 @@ class DrivineError(Exception):
     compiled statement's failure carries, or that the store's own error maps to (see drivine.fail_code). Where the store
     can't hold a value Neo4j gives, or the compiler can't work it out on it yet, `gql_status` is `DRIVINE_NOT_HELD`,
     Drivine's own, and `neo4j_code` is None: it is no Neo4j error. For any other error each is None, or empty.
+    `failure` holds the three, and the compiler's message where the failure carried its code, so an error made of this
+    one keeps them (see drivine.fail_code.Failure); None where there are none.
     """
 
     def __init__(

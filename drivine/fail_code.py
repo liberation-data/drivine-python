@@ -86,11 +86,13 @@ PATTERN = re.compile(
 code's, group 2: host.yaml's `failures.pattern`."""
 
 CONTEXT = re.compile(
-    r"\s+(?:Where|Detail|Hint|Position|Location|CONTEXT|DETAIL|HINT|QUERY|STATEMENT|LINE [0-9]+):|ORA-06512:"
+    r"\s+(?:Where|Detail|Hint|Position|Location|CONTEXT|DETAIL|HINT|QUERY|STATEMENT|LINE [0-9]+):|ORA-06512:",
+    re.ASCII,
 )
 """Where a store's error turns to its context, which a code is never read in: Postgres's `Where:`, `Detail:` and
 `Hint:` parts, which quote a write's procedure and so the text of its other failures, and Oracle's call stack.
-host.yaml's `failures.context`."""
+host.yaml's `failures.context`. Its white space is ASCII's, as drivine4j's Java reads it: a value a failure names that
+holds a no-break space before `Detail:` is the message's."""
 
 
 @dataclass(frozen=True)
@@ -153,7 +155,7 @@ class Carried:
         return self.code.gql_causes
 
 
-_CONTEXT_AT_RUN = re.compile(r"(?<!\s)" + CONTEXT.pattern)
+_CONTEXT_AT_RUN = re.compile(r"(?<!\s)" + CONTEXT.pattern, re.ASCII)
 """`CONTEXT`, tried only where a run of white space starts, which finds the same context first: tried from each of a
 run's characters, a long run before no context, as a value a failure names may hold, is read once for each of them."""
 
@@ -183,7 +185,7 @@ def carried(text: str, context: bool = True) -> Carried | None:
     return None
 
 
-_ORACLE_HELP = re.compile(r"(?<!\s)\s+(?:Help: )?https://docs\.oracle\.com/\S*$")
+_ORACLE_HELP = re.compile(r"(?<!\s)\s+(?:Help: )?https://docs\.oracle\.com/\S*$", re.ASCII)
 """The link to Oracle's help that Oracle 23ai writes after an error's lines, on a line of its own or on the same: tried
 only where a run of white space starts, as `_CONTEXT_AT_RUN` is."""
 
@@ -232,7 +234,7 @@ def failure_of(error: BaseException) -> Failure | None:
     maps to (`native`), or the code a SQL store's error carries in its text (`carried`). A store's own error is no
     carrier, so its text is not read for a code: Oracle's ORA-00001 quotes the row that broke the constraint, any text.
     None where none does: the store's own error, raised as it is. A graph engine's failure holds what its driver
-    reports and no more: Neo4j's its driver's fields, FalkorDB's and the others' none.
+    reports and no more: Neo4j's and Memgraph's the fields of the Neo4j driver they share, FalkorDB's none.
     """
     for it in _chain(error):
         held = getattr(it, "failure", None)

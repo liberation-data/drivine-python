@@ -348,3 +348,17 @@ def test_a_message_the_store_hands_on_alone_keeps_a_value_that_reads_like_a_stor
     assert str(raised(apsw.SQLError(f"SQLError: drivine_abs: 22N38>22N01|{message}"))) == message
     text = f'invalid input syntax for type integer: "22N38>22N01|{message}"'
     assert str(raised(postgres_error(psycopg.errors.InvalidTextRepresentation, text, text))) == message
+
+
+def test_a_value_that_holds_white_space_other_than_ascii_s_before_a_context_word_is_the_message_s() -> None:
+    # A store's context starts after ASCII white space, as drivine4j's Java reads `\s`: a value a failure names that
+    # holds a no-break space or a line separator before a context's word, or Oracle's help link, is the message's.
+    for value in ("a\u00a0Detail: b", "a\u2028https://docs.oracle.com/error-help/db/x/"):
+        message = f"abs() takes a number, as in Neo4j, not a text: {value}"
+        text = f'ORA-20419: 22N38>22N01|{message}\nORA-06512: at "DRIVINE.DRIVINE_FAIL", line 6'
+        assert str(raised(oracle_error("ORA-20419", text))) == message
+
+
+def test_a_code_a_carrier_puts_in_parentheses_says_its_message_without_the_closing_one() -> None:
+    found = carried("[SQLITE_ERROR] SQL error or missing database (22012>22N28|/ by zero)")
+    assert found is not None and (found.code.code, found.message) == ("22012>22N28", "/ by zero")

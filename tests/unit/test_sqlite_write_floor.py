@@ -483,3 +483,28 @@ class TestTheConnection:
             await gom.save(Event(id="e1", at=2))
         loaded = await gom.load(Event, "e1")
         assert loaded is not None and loaded.at == 1
+
+    async def test_an_error_that_quotes_the_floors_refusal_is_not_taken_for_it(self, pm: PersistenceManager):
+        # An error may quote a value a statement read, as a pattern `=~` can't read quotes the pattern: one that holds
+        # the floor's refusal is still the error it is, not the floor's (drivine-cypher-spec#1048).
+        created = QuerySpecification[Any](cypher_statement("CREATE (n:Quoting {s: $s}) RETURN n.s AS s"))
+        await pm.query(created.bind({"s": "(no such function: drivine_writes_1"}))
+        with pytest.raises(Exception) as caught:
+            await pm.query(QuerySpecification[Any](cypher_statement("MATCH (n:Quoting) RETURN 'x' =~ n.s AS m")))
+        assert "no such function: drivine_writes_1" in str(caught.value)
+        assert "Upgrade Drivine" not in str(caught.value)
+
+    def test_a_sqlite_error_that_holds_the_floors_refusal_among_other_words_is_left_as_it_is(self, tmp_path: Path):
+        # Only SQLite's own error for the missing function, the whole of its message, is the floor's refusal: a host
+        # function's error that quotes a value holding it is not.
+        session = session_at(str(tmp_path / "graph.db"))
+        try:
+
+            def quoting(value: str) -> None:
+                raise apsw.SQLError(f"drivine_x: {value} is no JSON value.")
+
+            session.connection.create_scalar_function("quoting", quoting, 1)
+            with pytest.raises(apsw.SQLError, match="is no JSON value"):
+                session.execute("SELECT quoting(?)", ["no such function: drivine_writes_1"]).close()
+        finally:
+            session.close()

@@ -493,17 +493,19 @@ def _refuse_below_floor(error: apsw.SQLError) -> None:
     Refuses, naming why, an update SQLite turned away as the store's write floor is above the write level this Drivine
     writes at: a later Drivine wrote a value this one would write back with part of it lost, and raised the floor to
     a level whose function this one doesn't register, which the floor's trigger calls (drivine-cypher-spec#255). SQLite
-    raises no code of its own for it, so it is told by its message alone, the module's (its gate's `version` refusal);
-    any other error is left as it is.
+    raises no code of its own for it, so it is told by its message, the module's (its gate's `version` refusal) and a
+    level's digits, as the whole of SQLite's error, never among other words, as an error of a function may quote a value
+    that holds it (drivine-cypher-spec#1048); any other error is left as it is.
     """
-    if "no such function" not in str(error):
+    message = str(error)
+    if not message.startswith("no such function: ") or getattr(error, "extendedresult", None) != apsw.SQLITE_ERROR:
         return
     from drivine.backend.sql.sql_graph import DEFAULT_GRAPH
     from drivine.backend.store_statements import store_statements
 
     gate = store_statements("sqlite", DEFAULT_GRAPH).gate
     refusal = gate.sqlite_floor_refusal if gate is not None else None
-    if gate is None or refusal is None or refusal not in str(error):
+    if gate is None or refusal is None or re.fullmatch(re.escape(refusal) + "[0-9]+", message) is None:
         return
     raise DrivineError(
         "The SQLite store's write floor is above the write level this Drivine writes at "

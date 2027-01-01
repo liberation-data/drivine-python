@@ -18,6 +18,7 @@ import apsw
 import pytest
 
 from drivine import (
+    CursorSpecification,
     DatabaseRegistry,
     DatabaseType,
     DrivineError,
@@ -262,6 +263,50 @@ class TestTheSession:
         finally:
             session.close()
 
+    def test_a_store_in_memory_counts_its_floor_on_its_session_alone(self):
+        # A file in memory is named by none: each session's is its own, and no other reads it.
+        session = session_at(":memory:")
+        try:
+            session.query_writing("SELECT 1 AS one", {}, GRAPH)
+            assert session.query(f"SELECT writes FROM {FLOOR}", {}) == [{"writes": 1}]
+            drop_floor(session)
+            session.query_writing("SELECT 1 AS one", {}, GRAPH)
+            assert not session.query(f"SELECT 1 AS one FROM sqlite_master WHERE name = '{FLOOR}'", {})
+        finally:
+            session.close()
+        other = session_at(":memory:")
+        try:
+            other.query_writing("SELECT 1 AS one", {}, GRAPH)
+            assert other.query(f"SELECT writes FROM {FLOOR}", {}) == [{"writes": 1}]
+        finally:
+            other.close()
+
+    def test_a_commit_sqlite_refuses_counts_no_floor_and_its_rollback_leaves_none(self, tmp_path: Path):
+        path = str(tmp_path / "graph.db")
+        session = session_at(path)
+        try:
+            session.execute("CREATE TABLE parent (id INTEGER PRIMARY KEY)", {}).close()
+            session.execute("CREATE TABLE child (parent REFERENCES parent DEFERRABLE INITIALLY DEFERRED)", {}).close()
+            session.begin()
+            session.query_writing("INSERT INTO child VALUES (1)", {}, GRAPH)
+            with pytest.raises(apsw.ConstraintError):
+                session.commit()
+            assert session.in_transaction
+            session.rollback()
+            assert floor_of(path) == []
+            session.query_writing("SELECT 1 AS one", {}, GRAPH)
+            assert floor_of(path) == [1]
+        finally:
+            session.close()
+
+    def test_a_missing_function_other_than_a_write_levels_is_sqlites_own_error(self, tmp_path: Path):
+        session = session_at(str(tmp_path / "graph.db"))
+        try:
+            with pytest.raises(apsw.SQLError, match="no such function: no_such_function"):
+                session.query("SELECT no_such_function() AS x", {})
+        finally:
+            session.close()
+
     def test_an_update_of_a_store_whose_floor_is_above_this_drivines_is_refused_naming_why(self, tmp_path: Path):
         path = str(tmp_path / "graph.db")
         session = session_at(path)
@@ -309,3 +354,30 @@ class TestTheConnection:
         assert (held["$t"], held["z"]) == ("datetime", "Europe/Stockholm")
         loaded = await gom.load(Event, "zoned")
         assert loaded is not None and loaded.at == STOCKHOLM
+
+    async def test_a_cursor_over_a_statement_that_writes_a_moment_in_a_zone_by_name_raises_the_floor(
+        self, pm: PersistenceManager, tmp_path: Path
+    ):
+        path = str(tmp_path / "graph.db")
+        created = CursorSpecification[Any](cypher_statement("CREATE (n:Event {at: $at}) RETURN toString(n.at)"))
+        async with await pm.open_cursor(created.bind({"at": ZONED})) as cursor:
+            assert [it async for it in cursor] == [STOCKHOLM]
+        assert floor_of(path) == [1]
+
+    async def test_a_save_that_updates_a_store_whose_floor_is_above_this_drivines_is_refused_naming_why(
+        self, pm: PersistenceManager, tmp_path: Path
+    ):
+        gom = StatelessGraphObjectManager(pm)
+        await gom.save(Event(id="e1", at=1))
+        later = apsw.Connection(str(tmp_path / "graph.db"))
+        try:
+            # A later Drivine's floor, whose trigger calls a level this one doesn't register.
+            later.execute(
+                f"CREATE TRIGGER later_floor BEFORE UPDATE ON {GRAPH}_node BEGIN SELECT drivine_writes_2(); END"
+            )
+        finally:
+            later.close()
+        with pytest.raises(DrivineError, match="Upgrade Drivine to update it"):
+            await gom.save(Event(id="e1", at=2))
+        loaded = await gom.load(Event, "e1")
+        assert loaded is not None and loaded.at == 1

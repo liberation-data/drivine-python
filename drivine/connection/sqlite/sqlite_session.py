@@ -67,7 +67,8 @@ _floors_raised: set[tuple[str, str]] = set()
 """
 The stores whose write floor this process has raised, each by its file and graph (drivine-cypher-spec#255): raised once
 the transaction that raised it committed, so each is raised once in each process, and never counted where a rollback
-undid it. A store in memory, which no other connection reads, is kept on its session alone (see SqliteSession.floors).
+undid it. A store in memory, which no other connection reads, is kept on its session alone (see
+SqliteSession._floor_key).
 """
 
 _floors_raising = threading.Lock()
@@ -165,7 +166,7 @@ class SqliteSession:
         self._floors_pending: set[tuple[str, str]] = set()
         """The stores whose write floor the open transaction raised: counted raised only once it commits."""
         self._floors_here: set[tuple[str, str]] = set()
-        """A store in memory's floors raised, where the file is the session's own (see `_floors`)."""
+        """A store in memory's floors raised, where the file is the session's own (see `_floor_key`)."""
 
     @property
     def in_transaction(self) -> bool:

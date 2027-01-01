@@ -74,7 +74,7 @@ def session_at(path: str) -> SqliteSession:
 
 
 def drop_floor(session: SqliteSession) -> None:
-    """The floor taken away behind the process's back, as a statement that needs it raises it again."""
+    """The floor taken away behind the process's back: a statement that needs it raises it again."""
     for it in (f"DROP TRIGGER {FLOOR}_nu", f"DROP TRIGGER {FLOOR}_eu", f"DROP TABLE {FLOOR}"):
         session.connection.execute(it).close()
 

@@ -74,7 +74,7 @@ def session_at(path: str) -> SqliteSession:
 
 
 def drop_floor(session: SqliteSession) -> None:
-    """The floor taken away behind the process's back: a floor it counts raised isn't raised again."""
+    """The floor taken away behind the process's back, as a statement that needs it raises it again."""
     for it in (f"DROP TRIGGER {FLOOR}_nu", f"DROP TRIGGER {FLOOR}_eu", f"DROP TABLE {FLOOR}"):
         session.connection.execute(it).close()
 
@@ -245,8 +245,8 @@ class TestTheSession:
     def test_a_floor_a_rollback_to_a_savepoint_undid_is_raised_again_by_the_transactions_next_statement(
         self, tmp_path: Path
     ):
-        # The floor pending in a transaction is no floor held: a ROLLBACK TO undoes its statements, and the commit that
-        # follows would otherwise count the store raised with no floor in it.
+        # A ROLLBACK TO undoes the floor raised since its savepoint: the transaction's next statement that needs the
+        # floor raises it again, so its commit holds it.
         path = str(tmp_path / "graph.db")
         session = session_at(path)
         try:
@@ -278,6 +278,41 @@ class TestTheSession:
             assert floor_of(path) == []
             session.query_writing("SELECT 1 AS one", {}, GRAPH)
             assert floor_of(path) == [1]
+        finally:
+            session.close()
+
+    def test_a_floor_raised_in_a_transaction_the_caller_commits_itself_is_held(self, tmp_path: Path):
+        # Nothing runs at the commit, so a COMMIT the caller runs as a statement of its own keeps the floor as well.
+        path = str(tmp_path / "graph.db")
+        session = session_at(path)
+        try:
+            session.execute("BEGIN IMMEDIATE", {}).close()
+            session.query_writing("SELECT 1 AS one", {}, GRAPH)
+            session.execute("COMMIT", {}).close()
+            assert not session.in_transaction
+            assert floor_of(path) == [1]
+        finally:
+            session.close()
+
+    def test_each_graph_in_one_file_has_its_own_floor_raised_by_its_own_statements(self, tmp_path: Path):
+        path = str(tmp_path / "graph.db")
+        session = session_at(path)
+        try:
+            session.ensure(SqliteGraph("other"))
+
+            def floored_tables() -> set[str]:
+                found = session.query(
+                    "SELECT tbl_name FROM sqlite_master WHERE name LIKE '%\\_floor\\_%' ESCAPE '\\'", {}
+                )
+                return {it["tbl_name"] for it in found}
+
+            session.query_writing("SELECT 1 AS one", {}, "other")
+            assert floor_of(path) == []
+            assert session.query("SELECT writes FROM other_floor", {}) == [{"writes": 1}]
+            assert floored_tables() == {"other_node", "other_edge"}
+            session.query_writing("SELECT 1 AS one", {}, GRAPH)
+            assert floor_of(path) == [1]
+            assert floored_tables() == {"other_node", "other_edge", f"{GRAPH}_node", f"{GRAPH}_edge"}
         finally:
             session.close()
 

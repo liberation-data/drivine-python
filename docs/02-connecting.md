@@ -1,7 +1,7 @@
 ## Connecting
 
-Describe a database in the environment, with the same variables as TypeScript's Drivine and drivine4j, so one `.env`
-serves an application in any of them:
+Python and TypeScript applications can share a `.env` file for Drivine. In Python, load the variables into
+`os.environ` before registering a connection. These settings describe the default database.
 
 ```
 DATABASE_TYPE=NEO4J
@@ -11,7 +11,8 @@ DATABASE_USER=neo4j
 DATABASE_PASSWORD=…
 ```
 
-A second database takes a prefix, `ANALYTICS_DATABASE_TYPE` and so on. Then register them:
+A second database takes a prefix, such as `ANALYTICS_DATABASE_TYPE` and `ANALYTICS_DATABASE_HOST`.
+Register both databases in Python with `DatabaseRegistry`.
 
 ```python
 from drivine import DatabaseRegistry, PersistenceManagerFactory
@@ -23,6 +24,10 @@ async with DatabaseRegistry() as registry:          # closes the drivers and poo
     pm = PersistenceManagerFactory(registry).get()    # the default database
     ...
 ```
+
+In drivine4j, Spring Boot binds a named datasource under `database.datasources.<name>`. For the same `analytics`
+database, set `database.datasources.analytics.type` or its environment variable `DATABASE_DATASOURCES_ANALYTICS_TYPE`.
+The host follows the same pattern with `DATABASE_DATASOURCES_ANALYTICS_HOST`.
 
 `DrivineAssembly` registers the default database alone; to register others, subclass it and override
 `register_databases(registry)` (see [With pi-pilgrim](09-with-pi-pilgrim.md#with-pi-pilgrim)).

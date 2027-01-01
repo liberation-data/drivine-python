@@ -122,14 +122,16 @@ registry = DatabaseRegistry()
     .password(os.environ["NEO4J_PASSWORD"])
     .register("default"))
 
-# or from the environment, with the same variables as TypeScript and the JVM:
+# or from the environment, with the same variables as Drivine for TypeScript
 registry.build_or_resolve_from_env()            # DATABASE_TYPE, DATABASE_HOST, ...
 registry.build_or_resolve_from_env("analytics") # ANALYTICS_DATABASE_TYPE, ...
 ```
 
 - The environment variables are the TypeScript ones: `[NAME_]DATABASE_TYPE`, `_HOST`, `_PORT`, `_USER`, `_PASSWORD`,
-  `_NAME`, `_PROTOCOL`, `_POOL_MAX`, `_IDLE_TIMEOUT`, `_CONNECTION_TIMEOUT`, `_TRANSACTION_MODE`. One `.env` serves an
-  application in any of the three languages.
+  `_NAME`, `_PROTOCOL`, `_POOL_MAX`, `_IDLE_TIMEOUT`, `_CONNECTION_TIMEOUT`, `_TRANSACTION_MODE`. Python and Node.js
+  applications can share one `.env` file.
+- In drivine4j, Spring Boot reads `database.datasources.<name>.type` (`DATABASE_DATASOURCES_<NAME>_TYPE` in the
+  environment) and the other properties of each datasource. An application can also provide its own `DataSourceMap`.
 - Drivine reads `os.environ` and doesn't load `.env` itself. TypeScript's module does, through dotenv. In Python
   that's the application's choice: `python-dotenv`, pydantic-settings, or the platform.
 - The registry is an object, not a process singleton. `DrivineAssembly` holds the application's one.

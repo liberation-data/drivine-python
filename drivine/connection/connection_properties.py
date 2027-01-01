@@ -40,9 +40,9 @@ class ConnectionProperties:
     @classmethod
     def from_env(cls, connection_name: str | None = None, env: Mapping[str, str] | None = None) -> ConnectionProperties:
         """
-        The properties of the named (or default) connection in the environment, read from the variables TypeScript's
-        Drivine and drivine4j read: `DATABASE_TYPE`, `DATABASE_HOST` and so on, each with the prefix `<NAME>_` for a
-        named connection, as the name is written or in upper case.
+        Read the default connection from `DATABASE_TYPE`, `DATABASE_HOST` and the other environment variables
+        shared with Drivine for TypeScript. For a named connection, prefix each variable with `<NAME>_`,
+        using the name as written or in upper case.
         """
         env = os.environ if env is None else env
         prefix = f"{connection_name}_" if connection_name else ""

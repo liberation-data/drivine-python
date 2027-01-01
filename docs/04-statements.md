@@ -140,7 +140,9 @@ people = await pm.query(spec.bind({"city": "Sydney"}))
   label and type something has now, read from the nodes and relationships. `CALL db.index.vector.queryNodes(name, k,
   vector) YIELD node, score` compiles too, and searches a vector index the graph's catalog records by the name the
   schema API or Neo4j's DDL gave it, scoring as Neo4j does; an index the graph has not made is refused, as Neo4j refuses
-  it. Any other procedure is refused. A parameter or a
+  it. A record of the catalog that names no similarity measures by cosine; one whose similarity isn't exactly `COSINE`
+  or `EUCLIDEAN` (warned of once), or whose size isn't a whole number above none, is refused the same way. Any other
+  procedure is refused. A parameter or a
   variable may be named by a keyword (`$limit`, `MATCH (end)`), as in Neo4j. Functions of numbers (`exp`, `log`, `sin`, `atan2`, `round` by a
   mode …) give the floats Neo4j gives, but where Neo4j gives NaN or an infinity (`log(0)`, `sqrt(-1)`, `exp(1000)`) the
   statement fails: JSON holds neither. A float is written as Java writes a double, by `toString` and added to a text:

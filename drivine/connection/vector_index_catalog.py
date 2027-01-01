@@ -26,4 +26,4 @@ async def vector_indexes(
     ):
         return ()
     rows = await connection.query(QuerySpecification[Any](vector_index_records.records(store, graph)))
-    return vector_index_records.entries(rows)
+    return vector_index_records.entries(rows, graph)

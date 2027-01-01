@@ -6,6 +6,8 @@ every other request leaves out. No database is needed: the catalog's rows are gi
 """
 
 import json
+import logging
+import uuid
 from decimal import Decimal
 from typing import Any
 
@@ -15,6 +17,7 @@ from drivine import DrivineError, QuerySpecification, cypher_statement
 from drivine.backend.sql import vector_index_records as records
 from drivine.connection import vector_index_catalog
 from drivine.connection.oracle.oracle_connection import OracleConnection
+from drivine.connection.oracle.oracle_result_mapper import OracleResultMapper
 from drivine.connection.postgres.postgres_connection import PostgresConnection
 from drivine.connection.sqlite import sqlite_connection
 from drivine.cypher import shared_compiler
@@ -97,7 +100,7 @@ def test_a_record_is_its_index_by_its_name_and_by_each_alias() -> None:
     found = records.entries(
         [
             {"item": item(aliases=["chunk_cos", "Chunk_embedding_vector", "chunks"])},
-            {"item": item(name=None, properties=["other"], dimensions="2", similarity="euclidean")},
+            {"item": item(name=None, properties=["other"], dimensions="2", similarity="EUCLIDEAN")},
         ]
     )
     assert found == (
@@ -240,11 +243,134 @@ def test_a_blank_named_records_default_name_is_its_own_before_anothers_alias_of_
     assert [(it.name, it.table) for it in found] == [("other", "first"), (None, "own")]
 
 
-@pytest.mark.parametrize("dimensions", [3, 3.0, "3", Decimal(3)])
+@pytest.mark.parametrize("dimensions", [3, 3.0, "3", " 3 ", "3.0", "30E-1", Decimal(3)])
 def test_reads_a_records_dimensions_as_a_whole_number_however_the_store_gives_it(dimensions: Any) -> None:
     (found,) = records.entries([item(dimensions=dimensions)])
     assert found.dimensions == 3
     assert type(found.dimensions) is int
+
+
+@pytest.mark.parametrize("dimensions", ["3", "3.0", "3E0", "30E-1", '"3"', '" 3 "', "1e2", '"1e2"'])
+def test_reads_a_records_dimensions_from_its_json_text_exactly_as_drivine4j_does(dimensions: str) -> None:
+    """A size written as a JSON number or its text, as the record's `details` holds it (drivine-cypher-spec#991)."""
+    record = item()
+    record["details"] = f'{{"dimensions": {dimensions}, "similarity": "COSINE"}}'
+    (found,) = records.entries([record])
+    assert found.dimensions == (100 if "e2" in dimensions else 3)
+    assert type(found.dimensions) is int
+
+
+@pytest.mark.parametrize(
+    "dimensions",
+    ["3.0000000000000000001", '"3.0000000000000000001"', "2.5", "0", "-3", "1E400", '"1E400"', "2147483648", '"x"'],
+)
+def test_leaves_out_a_record_whose_json_size_isnt_a_whole_number_drivine4j_takes(dimensions: str) -> None:
+    """A size a float would round to a whole number, as `json.loads` would read 3.0000000000000000001, is none."""
+    record = item(name="other")
+    record["details"] = f'{{"dimensions": {dimensions}, "similarity": "COSINE"}}'
+    assert records.entries([record, item()]) == (
+        VectorIndexEntry("Chunk", "embedding", 3, "COSINE", "Chunk_embedding_vector"),
+    )
+
+
+@pytest.mark.parametrize("dimensions", ['"+3"', '"3."', '".3e1"'])
+def test_reads_a_signed_or_bare_pointed_size_as_drivine4j_does(dimensions: str) -> None:
+    record = item()
+    record["details"] = f'{{"dimensions": {dimensions}, "similarity": "COSINE"}}'
+    (found,) = records.entries([record])
+    assert found.dimensions == 3
+
+
+@pytest.mark.parametrize(
+    "dimensions",
+    [
+        '"3_000"',
+        '"1_0"',
+        # Digits of another script, which Decimal reads and drivine4j and Drivine for TypeScript don't.
+        '"\u0663"',
+        '"\uff13"',
+        "1E999999999",
+        '"1E999999999"',
+        "1E+999999999999999999999",
+        '"1E+999999999999999999999"',
+        '"NaN"',
+        '"Infinity"',
+        '"sNaN"',
+        '"0x10"',
+        '"-0"',
+        "9" * 5000,
+    ],
+)
+def test_leaves_out_a_record_whose_size_drivine4j_refuses_and_it_still_holds_its_name(dimensions: str) -> None:
+    """
+    Python's Decimal reads `3_000` as 3000, where drivine4j's BigDecimal refuses it; a size of a billion digits is
+    refused at once, not built; and one past what a Decimal holds, or of more digits than Python reads as an int, leaves
+    out its record alone, which still holds its name, rather than failing the read. Read from the record's text, as
+    SQLite gives it whole.
+    """
+    record = json.dumps(item(name="chunk_cos")).replace('"dimensions": 3', f'"dimensions": {dimensions}')
+    assert records.entries([{"item": record}, item(aliases=["chunk_cos"])]) == (
+        VectorIndexEntry("Chunk", "embedding", 3, "COSINE", "Chunk_embedding_vector"),
+    )
+
+
+@pytest.mark.parametrize(
+    "dimensions",
+    [
+        float("nan"),
+        float("inf"),
+        1e300,
+        2**31,
+        -(2**31),
+        Decimal("sNaN"),
+        Decimal("NaN"),
+        Decimal("3.0000000000000000001"),
+        Decimal("1E999999999"),
+    ],
+)
+def test_leaves_out_a_record_whose_size_a_driver_gives_as_no_whole_java_int(dimensions: Any) -> None:
+    """A number as psycopg (a float) or Oracle's driver (a Decimal) may give it, read without failing the read."""
+    assert records.entries([item(name="other", dimensions=dimensions), item()]) == (
+        VectorIndexEntry("Chunk", "embedding", 3, "COSINE", "Chunk_embedding_vector"),
+    )
+
+
+def test_a_number_as_a_records_similarity_past_what_a_decimal_holds_is_none_drivine_knows() -> None:
+    record = item(name="other")
+    record["details"] = '{"dimensions": 3, "similarity": 1E+999999999999999999999}'
+    assert records.entries([record, item()]) == (
+        VectorIndexEntry("Chunk", "embedding", 3, "COSINE", "Chunk_embedding_vector"),
+    )
+
+
+@pytest.mark.parametrize("constant", ["NaN", "Infinity", "-Infinity"])
+def test_details_that_arent_json_though_python_reads_them_are_no_details(constant: str) -> None:
+    """
+    `json.loads` takes `NaN` and `Infinity`, which drivine4j and Drivine for TypeScript don't, so such details, as
+    SQLite may hold them, give no size, and the record is left out, still holding its name.
+    """
+    record = item(name="chunk_cos")
+    record["details"] = f'{{"dimensions": 3, "similarity": "COSINE", "other": {constant}}}'
+    assert records.entries([record, item(aliases=["chunk_cos"])]) == (
+        VectorIndexEntry("Chunk", "embedding", 3, "COSINE", "Chunk_embedding_vector"),
+    )
+
+
+@pytest.mark.parametrize("similarity", [None, "absent"])
+def test_a_record_that_names_no_similarity_measures_by_cosine(similarity: Any) -> None:
+    record = item(similarity=similarity)
+    if similarity == "absent":
+        del record["details"]["similarity"]
+    (found,) = records.entries([record])
+    assert found.similarity == "COSINE"
+
+
+@pytest.mark.parametrize("similarity", ["cosine", "Euclidean", "", " ", "DOT", 1])
+def test_leaves_out_a_record_whose_similarity_isnt_one_drivine_writes(similarity: Any) -> None:
+    """Read as drivine4j reads it: COSINE or EUCLIDEAN exactly, in capitals."""
+    assert records.entries([item(name="other", similarity=similarity), item()]) == (
+        VectorIndexEntry("Chunk", "embedding", 3, "COSINE", "Chunk_embedding_vector"),
+    )
 
 
 def test_reads_a_record_given_as_json_text_as_sqlite_and_oracle_may_give_one() -> None:
@@ -264,8 +390,7 @@ def test_reads_a_record_given_as_json_text_as_sqlite_and_oracle_may_give_one() -
         item(dimensions=0),
         item(dimensions=2.5),
         item(dimensions=True),
-        item(similarity=None),
-        item(similarity="DOT"),
+        item(name="other", similarity="DOT"),
         "not json",
         None,
     ],
@@ -445,3 +570,184 @@ def test_sqlite_compiles_a_search_knowing_the_vector_indexes_it_is_given() -> No
     assert "drivine_similarity" in statement
     with pytest.raises(DrivineError, match="does not exist"):
         sqlite_connection._compiled(spec, "g")
+
+
+# drivine4j's decision table (liberation-data/drivine4j#1032, VectorIndexesTest "a record's properties and details are
+# read by one rule for every store"), row for row: a record's details, its properties, and what it is given as (size,
+# similarity, aliases), or None where it is left out, still holding its name (liberation-data/drivine-python#681).
+DRIVINE4J_RECORDS: list[tuple[str | None, str | None, tuple[int, str, list[str]] | None]] = [
+    ('{"dimensions": 3, "similarity": "COSINE"}', '["embedding"]', (3, "COSINE", [])),
+    ('{"dimensions": 3, "similarity": "EUCLIDEAN"}', '["embedding"]', (3, "EUCLIDEAN", [])),
+    ('{"dimensions": 3}', '["embedding"]', (3, "COSINE", [])),
+    ('{"dimensions": 3, "similarity": null}', '["embedding"]', (3, "COSINE", [])),
+    ('{"dimensions": 3, "similarity": ""}', '["embedding"]', None),
+    ('{"dimensions": 3, "similarity": " "}', '["embedding"]', None),
+    ('{"dimensions": 3, "similarity": "cosine"}', '["embedding"]', None),
+    ('{"dimensions": 3, "similarity": " COSINE"}', '["embedding"]', None),
+    ('{"dimensions": 3, "similarity": "DOT"}', '["embedding"]', None),
+    ('{"dimensions": 3, "similarity": 1}', '["embedding"]', None),
+    ('{"dimensions": 3, "similarity": true}', '["embedding"]', None),
+    ('{"dimensions": 3, "similarity": ["COSINE"]}', '["embedding"]', None),
+    ('{"dimensions": 3, "similarity": {"name": "COSINE"}}', '["embedding"]', None),
+    ('{"dimensions": 3.0}', '["embedding"]', (3, "COSINE", [])),
+    ('{"dimensions": 3e0}', '["embedding"]', (3, "COSINE", [])),
+    ('{"dimensions": 2147483647}', '["embedding"]', (2147483647, "COSINE", [])),
+    ('{"dimensions": "3"}', '["embedding"]', (3, "COSINE", [])),
+    ('{"dimensions": " 3 "}', '["embedding"]', (3, "COSINE", [])),
+    ('{"dimensions": "3.0"}', '["embedding"]', (3, "COSINE", [])),
+    ('{"dimensions": 1e2}', '["embedding"]', (100, "COSINE", [])),
+    ('{"dimensions": "1e2"}', '["embedding"]', (100, "COSINE", [])),
+    ('{"dimensions": "+3"}', '["embedding"]', (3, "COSINE", [])),
+    ('{"dimensions": ".5e1"}', '["embedding"]', (5, "COSINE", [])),
+    ('{"dimensions": "3."}', '["embedding"]', (3, "COSINE", [])),
+    ('{"dimensions": 3.5}', '["embedding"]', None),
+    ('{"dimensions": 3.0000000000000000001}', '["embedding"]', None),
+    ('{"dimensions": "3.0000000000000000001"}', '["embedding"]', None),
+    ('{"dimensions": 2147483648}', '["embedding"]', None),
+    ('{"dimensions": 1e1000000}', '["embedding"]', None),
+    ('{"dimensions": 0}', '["embedding"]', None),
+    ('{"dimensions": -3}', '["embedding"]', None),
+    ('{"dimensions": "3.5"}', '["embedding"]', None),
+    ('{"dimensions": "three"}', '["embedding"]', None),
+    ('{"dimensions": "0x10"}', '["embedding"]', None),
+    ('{"dimensions": "3 3"}', '["embedding"]', None),
+    ('{"dimensions": "٣"}', '["embedding"]', None),
+    ('{"dimensions": "-3"}', '["embedding"]', None),
+    ('{"dimensions": "0"}', '["embedding"]', None),
+    ('{"dimensions": ""}', '["embedding"]', None),
+    ('{"dimensions": true}', '["embedding"]', None),
+    ('{"dimensions": false}', '["embedding"]', None),
+    ('{"dimensions": null}', '["embedding"]', None),
+    ('{"dimensions": [3]}', '["embedding"]', None),
+    ('{"dimensions": {"n": 3}}', '["embedding"]', None),
+    ('{"similarity": "COSINE"}', '["embedding"]', None),
+    (
+        '{"dimensions": 3, "aliases": ["a", " ", "", 1, null, true, ["b"], {"c": "d"}, "e"]}',
+        '["embedding"]',
+        (3, "COSINE", ["a", "e"]),
+    ),
+    ('{"dimensions": 3, "aliases": {"x": "a"}}', '["embedding"]', (3, "COSINE", [])),
+    ('{"dimensions": 3, "aliases": "a"}', '["embedding"]', (3, "COSINE", [])),
+    ('{"dimensions": 3, "aliases": null}', '["embedding"]', (3, "COSINE", [])),
+    ('{"dimensions": 3, "aliases": "[\\"a\\"]"}', '["embedding"]', (3, "COSINE", [])),
+    ("not json", '["embedding"]', None),
+    ("", '["embedding"]', None),
+    (None, '["embedding"]', None),
+    ("null", '["embedding"]', None),
+    ("3", '["embedding"]', None),
+    ('[{"dimensions": 3}]', '["embedding"]', None),
+    ('{"dimensions": 3} and more', '["embedding"]', None),
+    ('{"dimensions": 3, "dimensions": 4}', '["embedding"]', (4, "COSINE", [])),
+    ('{"dimensions": 3}', '["a", "b"]', None),
+    ('{"dimensions": 3}', "[]", None),
+    ('{"dimensions": 3}', "[1]", None),
+    ('{"dimensions": 3}', "[null]", None),
+    ('{"dimensions": 3}', '"embedding"', None),
+    ('{"dimensions": 3}', "embedding", None),
+    ('{"dimensions": 3}', '{"p": "embedding"}', None),
+    ('{"dimensions": 3}', None, None),
+]
+
+
+@pytest.mark.parametrize(("details", "properties", "expected"), DRIVINE4J_RECORDS)
+def test_a_records_properties_and_details_are_read_as_drivine4j_reads_them(
+    details: str | None, properties: str | None, expected: tuple[int, str, list[str]] | None
+) -> None:
+    taken = {"label": "X", "properties": properties, "name": "x_vec", "details": details}
+    found = records.entries([taken, item(name="good_vec", aliases=["x_vec"])])
+    given = [it for it in found if it.label == "X"]
+    if expected is None:
+        assert given == []
+        assert [it.name for it in found] == ["good_vec"]
+    else:
+        dimensions, similarity, aliases = expected
+        assert given == [
+            VectorIndexEntry("X", "embedding", dimensions, similarity, name)  # pyright: ignore[reportArgumentType]
+            for name in ["x_vec", *aliases]
+        ]
+
+
+def test_reads_oracles_records_as_its_result_mapper_gives_their_columns() -> None:
+    """
+    Oracle's records are rows of four columns, named as `records` quotes them, each as python-oracledb gives it: the
+    properties' text (a VARCHAR2), and the details' JSON text (a CLOB fetched as text), read exactly.
+    """
+    statement = records.records("ORACLE", "g")
+    columns = ["label", "properties", "name", "details"]
+    assert all(f'AS "{it}"' in statement for it in columns)
+    rows = OracleResultMapper().map_query_results(
+        [
+            ("Chunk", '["embedding"]', "Chunk_embedding_vector", '{"dimensions": 3, "aliases": ["chunk_cos"]}'),
+            ("Chunk", '["other"]', "other", '{"dimensions": 3.0000000000000000001, "similarity": "COSINE"}'),
+        ],
+        columns,
+        QuerySpecification[Any]("SELECT 1"),
+    )
+    assert records.entries(rows) == (
+        VectorIndexEntry("Chunk", "embedding", 3, "COSINE", "Chunk_embedding_vector"),
+        VectorIndexEntry("Chunk", "embedding", 3, "COSINE", "chunk_cos"),
+    )
+
+
+def test_a_similarity_drivine_doesnt_know_is_warned_of_once_for_each_graph_index_and_similarity(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    graph = f"warned_{uuid.uuid4().hex[:8]}"
+    for _ in range(3):
+        records.entries([item(name="dot_vec", similarity="cosine"), item()], graph)
+    (warning,) = [it.getMessage() for it in caplog.records if it.levelno == logging.WARNING]
+    assert "dot_vec" in warning and "'cosine'" in warning and f"'{graph}'" in warning
+    records.entries([item(name="dot_vec", similarity="DOT")], graph)
+    assert len([it for it in caplog.records if it.levelno == logging.WARNING]) == 2
+
+
+@pytest.mark.parametrize("property", [1, None])
+def test_an_unnamed_record_over_no_text_property_holds_no_name(property: Any) -> None:
+    """As drivine4j reads it: there is no `<label>_<property>_vector` to hold, so another's alias of that is given."""
+    alias = f"Chunk_{property}_vector"
+    found = records.entries([item(name=None, properties=[property]), item(aliases=[alias])])
+    assert [it.name for it in found] == ["Chunk_embedding_vector", alias]
+
+
+def test_an_unnamed_record_is_warned_of_by_its_default_name_and_one_left_out_for_its_size_isnt(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """As drivine4j's `of` warns: only of a record left out for its similarity alone, named as a search names it."""
+    graph = f"warned_{uuid.uuid4().hex[:8]}"
+    records.entries([item(name=None, similarity="DOT"), item(name="sized", dimensions=0, similarity="DOT")], graph)
+    (warning,) = [it.getMessage() for it in caplog.records if it.levelno == logging.WARNING]
+    assert "Chunk_embedding_vector" in warning and "sized" not in warning
+
+
+def test_an_alias_of_the_modules_whitespace_is_blank_and_one_of_another_code_point_is_a_name() -> None:
+    """
+    U+001C, U+001D, U+001F, U+00A0 and U+3000 are whitespace, as Kotlin's `Char.isWhitespace` has them; U+FEFF and
+    U+0085 aren't, though Python's `isspace` counts U+0085 (liberation-data/drivine-cypher-spec#996).
+    """
+    record = item(name="cell_vec")
+    record["details"] = (
+        '{"dimensions": 3, "similarity": "COSINE", '
+        '"aliases": ["\\u001F", "\\u001C\\u001D", "\\u00A0", "\\u3000", "\\uFEFF", "\\u0085", "x"]}'
+    )
+    assert [it.name for it in records.entries([record])] == ["cell_vec", "\ufeff", "\x85", "x"]
+
+
+def test_a_name_of_the_modules_whitespace_is_none_and_one_of_another_code_point_is_its_name() -> None:
+    blank = item(name="\x1f")
+    other = {**item(name="\ufeff"), "label": "Other"}
+    nel = {**item(name="\x85"), "label": "Nel"}
+    assert [(it.label, it.name) for it in records.entries([blank, other, nel])] == [
+        ("Chunk", None),
+        ("Other", "\ufeff"),
+        ("Nel", "\x85"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("dimensions", "expected"),
+    [("\\u001F3\\u001E", 3), ("\\u00A04\\u3000", 4), ("\\uFEFF3", None), ("\\u00853", None)],
+)
+def test_a_sizes_text_is_trimmed_of_the_modules_whitespace_only(dimensions: str, expected: int | None) -> None:
+    record = item()
+    record["details"] = f'{{"dimensions": "{dimensions}", "similarity": "COSINE"}}'
+    assert [it.dimensions for it in records.entries([record])] == ([] if expected is None else [expected])

@@ -64,7 +64,7 @@ class SqliteGraph(SqlGraph):
 
     There is no index over the labels: SQLite has none that answers whether a JSON array holds a value. A label is
     tested on the text of the array (see has_label), which a partial index of the schema grammar answers for the nodes
-    of a label.
+    of a label, as two of the store's own answer for the store stamp's and the schema marker's labels (see `index`).
 
     Every statement of `ddl` is safe to run again, so the store is made by running them all where it is not all there,
     on a provider's first connection: SQLite opens a transaction for a schema statement as for any other, and two
@@ -103,6 +103,20 @@ class SqliteGraph(SqlGraph):
         ddl = store_statements("sqlite", self.name).ddl
         assert ddl is not None
         return ddl
+
+    def index(self, run: Callable[[str], Any]) -> None:
+        """
+        Makes the partial indexes over the store stamp's and the schema marker's labels where `indexes_made` (`run`'s
+        first value) finds fewer than all, so that opening the store reads Drivine's own two nodes without reading every
+        node (drivine-cypher-spec#936). They are no part of `ddl` or `made`: a store made before them is still whole,
+        so a connection that may only read opens it as before, without them. The caller carries on where SQLite
+        refuses the write (see SqliteSession.ensure).
+        """
+        made = store_statements("sqlite", self.name)
+        if not made.indexes or made.indexes_made is None or run(made.indexes_made) == len(made.indexes):
+            return
+        for it in made.indexes:
+            run(it)
 
     @property
     def made(self) -> str:

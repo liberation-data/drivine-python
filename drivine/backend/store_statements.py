@@ -89,6 +89,14 @@ class StoreStatements:
     """The store layout a stamp of it records."""
     ddl: list[str] | None
     """On a SQL store, what makes the graph's tables, indexes and functions, each safe to run again."""
+    indexes: list[str] | None
+    """
+    On SQLite, the partial indexes over the store stamp's and the schema marker's labels, each safe to run again, which
+    let a store open without reading every node (drivine-cypher-spec#936). Kept apart from `ddl`, so a store made before
+    them is still made, and a connection that may only read still opens it. None on the other stores.
+    """
+    indexes_made: str | None
+    """On SQLite, the count of `indexes` there; None on the other stores."""
     ensuring: str | None
     """On Postgres and Oracle, the block that makes them where the store's version is not the module's."""
     functions: list[str] | None
@@ -139,6 +147,8 @@ def store_statements(store: ModuleStore, graph: str | None = None) -> StoreState
             engine=given["engine"],
             layout=given["layout"],
             ddl=given.get("ddl"),
+            indexes=given.get("indexes"),
+            indexes_made=given.get("indexesMade"),
             ensuring=given.get("ensuring"),
             functions=given.get("functions"),
             versions=given.get("versions"),

@@ -335,7 +335,12 @@ async API one waiting for the file's lock holds up neither the event loop nor an
 **How a graph is stored.** `<graph>_node (nid INTEGER PRIMARY KEY AUTOINCREMENT, labels TEXT, props TEXT, stamp
 TEXT, words TEXT)`, `<graph>_edge (eid INTEGER PRIMARY KEY AUTOINCREMENT, src, dst REFERENCES <graph>_node ON DELETE
 CASCADE, type, props TEXT)` and `<graph>_schema`, the indexes and constraints Drivine made, with the shared module's
-tables of counts and its lock (`<graph>_count2`, `<graph>_count2_delta`, `<graph>_lock2`). Labels and properties are
+tables of counts and its lock (`<graph>_count2`, `<graph>_count2_delta`, `<graph>_lock2`). Two partial indexes,
+`<graph>_node_store` and `<graph>_node_marker`, hold the store stamp's and the schema marker's nodes, so opening a store
+reads Drivine's own two nodes without reading every node. A connection makes them as it opens a store that lacks them,
+as one an earlier version made does; where SQLite refuses the write, on a connection that may only read, a file it may
+only read, or one another connection keeps locked for longer than the busy timeout, the store opens as it did before
+them, only slower to open, until a connection that may write opens it. Labels and properties are
 JSON text, not SQLite's binary `jsonb`, and labels are written sorted, with nothing escaped that JSON does not require:
 a label is found by its text. The stamp is a column. In the query DSL a moment compares and orders as Cypher's does:
 by its instant, and equal only to one at the same offset.

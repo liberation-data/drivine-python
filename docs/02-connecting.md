@@ -395,8 +395,8 @@ database in memory or in a temporary file. There is no migration: make a new fil
   `REGEXP`, the shared module's, reads it as Java does, and refuses what it can't read so, such as a look-behind.
 - **The write floor.** A moment in a time zone by name (`2020-06-01T12:00+02:00[Europe/Stockholm]`, as Cypher's
   `datetime()` makes it or a row gives it back) is kept with its zone. An earlier Drivine would write one back at its
-  offset alone, its zone lost, so the first statement or save of the process that may write one raises the store's
-  write floor first, in the same transaction ([drivine-cypher-spec#255](https://github.com/liberation-data/drivine-cypher-spec/issues/255)):
+  offset alone, its zone lost, so each statement or save that may write one raises the store's
+  write floor just before, in the same transaction ([drivine-cypher-spec#255](https://github.com/liberation-data/drivine-cypher-spec/issues/255)):
   a table, `<graph>_floor`, and a trigger on each update of the node and relationship tables that calls a function of
   the write level, `drivine_writes_1`, which this Drivine registers on each connection. From then on, a Drivine earlier
   than this one, and a connection you open yourself, is refused each update of the graph's nodes and relationships

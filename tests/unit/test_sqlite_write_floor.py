@@ -2,9 +2,9 @@
 # pyright: reportUnknownMemberType=false, reportUnknownArgumentType=false, reportUnknownVariableType=false
 """
 A SQLite store's write floor (drivine-cypher-spec#255): a statement or a save that may write a moment in a time zone by
-name raises it first, in its transaction, once for each store in the process and counted only once that transaction
-commits, so an earlier Drivine, which would write such a moment back at its offset alone, is refused its updates there
-and goes on reading. Postgres and Oracle hold no such moment yet, and refuse it by name.
+name raises it just before, in its transaction, with no record kept of a store raised (as drivine4j), so whatever undoes
+the floor undoes the write too, and an earlier Drivine, which would write such a moment back at its offset alone, is
+refused its updates there and goes on reading. Postgres and Oracle hold no such moment yet, and refuse it by name.
 """
 
 from __future__ import annotations
@@ -191,9 +191,9 @@ class TestAPlan:
 
 
 class TestTheSession:
-    def test_the_floor_is_raised_before_the_statement_and_not_again_once_its_transaction_committed(
-        self, tmp_path: Path
-    ):
+    def test_the_floor_is_raised_before_each_statement_that_needs_it_whatever_took_it_away(self, tmp_path: Path):
+        # No record is kept of a store raised, as in drivine4j: each statement that needs the floor raises it, so one
+        # taken away behind the process's back is there again, from this session or another.
         path = str(tmp_path / "graph.db")
         session = session_at(path)
         try:
@@ -201,14 +201,14 @@ class TestTheSession:
             assert floor_of(path) == [1]
             drop_floor(session)
             session.query_writing("SELECT 1 AS one", {}, GRAPH)
-            assert floor_of(path) == []
-            # Another session of the process, on the same store, counts it raised too.
+            assert floor_of(path) == [1]
+            drop_floor(session)
             other = SqliteSession(path)
             try:
                 other.query_writing("SELECT 1 AS one", {}, GRAPH)
             finally:
                 other.close()
-            assert floor_of(path) == []
+            assert floor_of(path) == [1]
         finally:
             session.close()
 
@@ -261,11 +261,11 @@ class TestTheSession:
         finally:
             session.close()
 
-    def test_a_floor_a_rollback_to_a_savepoint_undid_is_raised_again_by_the_commit_before_it_counts_it_raised(
+    def test_a_rollback_to_a_savepoint_before_the_floor_undoes_it_with_the_write_and_the_next_write_raises_it(
         self, tmp_path: Path
     ):
-        # With no statement after the ROLLBACK TO to raise it again, the commit would count the store raised with no
-        # floor in it, and the process's next statement that writes a moment in a zone by name would raise none.
+        # The floor and the write beside it are one: a ROLLBACK TO a savepoint taken before the floor undoes both, so
+        # the commit holds no moment and no floor, and the next statement that needs the floor raises it.
         path = str(tmp_path / "graph.db")
         session = session_at(path)
         try:
@@ -275,7 +275,24 @@ class TestTheSession:
             session.execute("ROLLBACK TO before_floor", {}).close()
             session.execute("RELEASE before_floor", {}).close()
             session.commit()
+            assert floor_of(path) == []
+            session.query_writing("SELECT 1 AS one", {}, GRAPH)
             assert floor_of(path) == [1]
+        finally:
+            session.close()
+
+    def test_a_transaction_that_raised_the_floor_and_dropped_the_graphs_tables_commits(self, tmp_path: Path):
+        # Nothing runs at the commit: a transaction whose statements took the graph away after raising its floor
+        # commits as any other.
+        path = str(tmp_path / "graph.db")
+        session = session_at(path)
+        try:
+            session.begin()
+            session.query_writing("SELECT 1 AS one", {}, GRAPH)
+            for table in (f"{GRAPH}_node", f"{GRAPH}_edge"):
+                session.execute(f"DROP TABLE IF EXISTS {table}", {}).close()
+            session.commit()
+            assert not session.in_transaction
         finally:
             session.close()
 
@@ -320,23 +337,16 @@ class TestTheSession:
         finally:
             session.close()
 
-    def test_a_store_in_memory_counts_its_floor_on_its_session_alone(self):
-        # A file in memory is named by none: each session's is its own, and no other reads it.
+    def test_a_store_in_memory_has_its_floor_raised_as_a_files(self):
         session = session_at(":memory:")
         try:
             session.query_writing("SELECT 1 AS one", {}, GRAPH)
             assert session.query(f"SELECT writes FROM {FLOOR}", {}) == [{"writes": 1}]
             drop_floor(session)
             session.query_writing("SELECT 1 AS one", {}, GRAPH)
-            assert not session.query(f"SELECT 1 AS one FROM sqlite_master WHERE name = '{FLOOR}'", {})
+            assert session.query(f"SELECT writes FROM {FLOOR}", {}) == [{"writes": 1}]
         finally:
             session.close()
-        other = session_at(":memory:")
-        try:
-            other.query_writing("SELECT 1 AS one", {}, GRAPH)
-            assert other.query(f"SELECT writes FROM {FLOOR}", {}) == [{"writes": 1}]
-        finally:
-            other.close()
 
     def test_a_commit_sqlite_refuses_counts_no_floor_and_its_rollback_leaves_none(self, tmp_path: Path):
         path = str(tmp_path / "graph.db")

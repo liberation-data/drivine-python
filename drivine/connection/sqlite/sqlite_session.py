@@ -63,17 +63,6 @@ _NO_STATEMENT = re.compile(r"(?:\s|--[^\n]*+|/\*(?:[^*]|\*(?!/))*+(?:\*/|\Z)|;)*
 """What may follow a statement and holds none: blanks, comments and semicolons, as `sqlite3` let one end with."""
 
 
-_floors_raised: set[tuple[str, str]] = set()
-"""
-The stores whose write floor this process has raised, each by its file and graph (drivine-cypher-spec#255): raised once
-the transaction that raised it committed, so each is raised once in each process, and never counted where a rollback
-undid it. A store in memory, which no other connection reads, is kept on its session alone (see
-SqliteSession._floor_key).
-"""
-
-_floors_raising = threading.Lock()
-
-
 def sqlite_version() -> tuple[int, ...]:
     """The version of the SQLite apsw runs."""
     return tuple(int(it) for it in apsw.sqlite_lib_version().split(".")[:3])
@@ -163,10 +152,6 @@ class SqliteSession:
         """When the open transaction began, or None where SQLite is in none, as it last told it (see `_synced`)."""
         self._ended_by: BaseException | None = None
         """The failure of the open transaction's statement that SQLite rolled the transaction back for, if it did."""
-        self._floors_pending: set[tuple[str, str]] = set()
-        """The stores whose write floor the open transaction raised: counted raised only once it commits."""
-        self._floors_here: set[tuple[str, str]] = set()
-        """A store in memory's floors raised, where the file is the session's own (see `_floor_key`)."""
 
     @property
     def in_transaction(self) -> bool:
@@ -333,19 +318,18 @@ class SqliteSession:
 
     def raise_floor(self, graph: str) -> None:
         """
-        Raises the write floor of the graph `graph`'s store, in the open transaction, before a statement or a save that
-        may write a moment in a time zone by name, which an earlier Drivine would write back at its offset alone, its
-        zone lost (drivine-cypher-spec#255): the module's `raiseFloor`, which makes a trigger on each update of the
+        Raises the write floor of the graph `graph`'s store, in the open transaction, just before a statement or a save
+        that may write a moment in a time zone by name, which an earlier Drivine would write back at its offset alone,
+        its zone lost (drivine-cypher-spec#255): the module's `raiseFloor`, which makes a trigger on each update of the
         graph's tables call the write level's function, `drivine_writes_1`, which the module's extension registers on
         this connection and an earlier Drivine's doesn't, so that one's updates are refused and its reads, inserts and
-        deletes go on. Each statement is safe to run again, so it is run once for each store in the process: not again
-        once a transaction that raised it committed, and again after one rolled back, which left no floor. Within the
-        transaction that raises it, it runs before each such statement, as a ROLLBACK TO a savepoint may have undone it.
+        deletes go on.
+
+        It runs before each such statement, as drivine4j's does, and no record is kept of a store raised: its statements
+        change nothing where the floor is there, and the floor and the write beside it are one, so whatever undoes the
+        floor, a rollback or a ROLLBACK TO a savepoint taken before it, undoes the write too, and no moment is held
+        with no floor. A record of stores raised was wrong wherever the file stopped holding what it counted.
         """
-        key = self._floor_key(graph)
-        # Not skipped for a floor pending in this transaction: a ROLLBACK TO a savepoint may have undone it.
-        if self._floor_raised(key):
-            return
         from drivine.backend.store_statements import store_statements
 
         statements = store_statements("sqlite", graph).raise_floor
@@ -356,23 +340,6 @@ class SqliteSession:
             )
         for it in statements:
             self.execute(it, {}).close()
-        self._floors_pending.add(key)
-
-    def _floor_key(self, graph: str) -> tuple[str, str]:
-        """The store by its file and graph: a file in memory, named by none, is the session's own."""
-        return self.connection.filename, graph
-
-    def _floor_raised(self, key: tuple[str, str]) -> bool:
-        if not key[0]:
-            return key in self._floors_here
-        with _floors_raising:
-            return key in _floors_raised
-
-    def _floors_committed(self, keys: set[tuple[str, str]]) -> None:
-        """The floors a committed transaction raised, counted raised for the process (see `raise_floor`)."""
-        self._floors_here.update(it for it in keys if not it[0])
-        with _floors_raising:
-            _floors_raised.update(it for it in keys if it[0])
 
     def execute(self, statement: str, parameters: Mapping[str, Any] | Sequence[Any]) -> Rows:
         """
@@ -404,16 +371,9 @@ class SqliteSession:
         """
         Commits the open transaction: refused where SQLite rolled it back itself, which only a rollback ends. One SQLite
         refuses to commit with the transaction still open, as it does one breaking a deferred foreign key, is left open,
-        for the caller to roll back. A write floor the transaction raised is counted raised once it has committed, and
-        is raised again just before, as a ROLLBACK TO a savepoint may have undone it after the transaction's last
-        statement that raised it.
+        for the caller to roll back.
         """
-        raised = self._floors_pending
-        for _, graph in sorted(raised):
-            self.raise_floor(graph)
         self._guarded(lambda: self.connection.execute("COMMIT").close())
-        if not self.connection.in_transaction:
-            self._floors_committed(raised)
 
     def rollback(self) -> None:
         """
@@ -476,8 +436,6 @@ class SqliteSession:
             if self._started is None:
                 self._started = time.monotonic()
             return
-        # Whatever ended the transaction, a floor it raised is counted only by a commit (see `commit`).
-        self._floors_pending = set()
         if self._started is not None and failure is not None:
             self._ended_by = failure
         self._ended()

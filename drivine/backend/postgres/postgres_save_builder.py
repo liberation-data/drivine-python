@@ -248,6 +248,7 @@ class PostgresSaveBuilder:
             expected,
             list(self._stamped),
             self._handed,
+            raises_floor=self._plan.raises_floor,
         )
 
     def _node_write(

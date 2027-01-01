@@ -223,6 +223,8 @@ def compile_cypher(
         calls_stored_fail=_calls_fail(stored, store, graph, (answer["sql"], *setup)),
         calls_stored_casing=bool(stored.get("casing", False)),
         non_finite=bool(answer.get("nonFinite", False)),
+        # The write level the floor is raised to, 1: any level at all means raise it (drivine-cypher-spec#255).
+        raises_floor=bool(answer.get("raisesFloor")),
     )
 
 

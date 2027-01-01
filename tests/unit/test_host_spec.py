@@ -69,9 +69,9 @@ hold comes off when it passes, as the module's own HostSpecTest holds it.
 
 READ = {"store", "nonFinite", "column"}
 
-FUNCTION = re.compile(r"^(?:drivine_[a-z_]+|regexp)$")
-"""Drivine's functions, and `regexp`, which SQLite calls, as `regexp(pattern, text)`, for its operator `text REGEXP
-pattern`."""
+FUNCTION = re.compile(r"^(?:drivine_[a-z_0-9]+|regexp)$")
+"""Drivine's functions, a write level's among them (`drivine_writes_1`, drivine-cypher-spec#255), and `regexp`, which
+SQLite calls, as `regexp(pattern, text)`, for its operator `text REGEXP pattern`."""
 
 REGEXP_OPERATOR = re.compile(r"\bREGEXP\b", re.IGNORECASE)
 QUOTED = re.compile(r"'[^']*'|\"[^\"]*\"")

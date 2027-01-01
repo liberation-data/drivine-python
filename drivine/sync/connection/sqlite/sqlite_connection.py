@@ -17,6 +17,7 @@ from drivine.connection.sqlite.sqlite_session import SqliteSession
 from drivine.cursor.cursor_specification import CursorSpecification
 from drivine.cypher.cypher_specification import RESULT, cypher_compiled
 from drivine.cypher.shared_compiler import VectorIndexEntry
+from drivine.cypher.sql.compiled_cypher import CompiledCypher
 from drivine.drivine_error import DrivineError
 from drivine.logger import log_statement
 from drivine.query.query_specification import QuerySpecification
@@ -40,7 +41,9 @@ class SqliteConnection(Connection):
     (see shared_compiler), and gives a row as a graph engine gives it: its one item, or a list of its items. A
     search that reads its index's table, a full-text index's FTS5 table or a vector index's side table, catches the
     table up first, by `query`, its check, catch-up and read in one snapshot (see SqliteSession.searched); `open_cursor`
-    refuses a full-text one, and opens a vector one as it is, right without its catch-up.
+    refuses a full-text one, and opens a vector one as it is, right without its catch-up. A statement that may write a
+    moment in a time zone by name, compiled Cypher the module says so of or a save of such a value, raises the store's
+    write floor first, in its transaction (see SqliteSession.raise_floor).
 
     Each call on the file blocks, so it runs on the session's own thread and the event loop goes on meanwhile (see
     concurrency.blocking); the sync API runs it there too, as that thread has the stack SQLite's functions want (see
@@ -66,6 +69,7 @@ class SqliteConnection(Connection):
         finalized = spec.finalized_copy("SQL")
         indexes = vector_indexes(self, "SQLITE", self.graph, finalized)
         statement, parameters, compiled = _compiled(finalized, self.graph, indexes)
+        floor = self._floor(compiled, finalized)
         start = time.perf_counter()
         catch_up = finalized.full_text_catch_up
         ran = finalized
@@ -89,11 +93,15 @@ class SqliteConnection(Connection):
                 on=self.session.thread,
             )
         else:
-            run = self.session.query_writing if compiled and _writes(statement) else self.session.query
-            rows = concurrency.blocking(run, statement, parameters, on=self.session.thread)
+            if floor is not None or (compiled is not None and _writes(statement)):
+                rows = concurrency.blocking(
+                    self.session.query_writing, statement, parameters, floor, on=self.session.thread
+                )
+            else:
+                rows = concurrency.blocking(self.session.query, statement, parameters, on=self.session.thread)
         # The statement that ran: on a full-text catch-up that couldn't write, the search planned again.
         log_statement(self.session_id, ran, start)
-        if compiled:
+        if compiled is not None:
             # A compiled statement's row is its one column, as a graph engine's record of one column is its value.
             rows = [it[RESULT] for it in rows]
         return self.result_mapper.map_query_results(rows, finalized)
@@ -111,11 +119,26 @@ class SqliteConnection(Connection):
             )
         indexes = vector_indexes(self, "SQLITE", self.graph, finalized)
         statement, parameters, compiled = _compiled(finalized, self.graph, indexes)
-        execute = self.session.execute_writing if compiled and _writes(statement) else self.session.execute
-        cursor = concurrency.blocking(execute, statement, parameters, on=self.session.thread)
-        opened = SqliteCursor(finalized, self.session, statement, cursor, self.result_mapper, compiled)
+        floor = self._floor(compiled, finalized)
+        if floor is not None or (compiled is not None and _writes(statement)):
+            cursor = concurrency.blocking(
+                self.session.execute_writing, statement, parameters, floor, on=self.session.thread
+            )
+        else:
+            cursor = concurrency.blocking(self.session.execute, statement, parameters, on=self.session.thread)
+        opened = SqliteCursor(finalized, self.session, statement, cursor, self.result_mapper, compiled is not None)
         self._cursors.append(opened)
         return opened
+
+    def _floor(self, compiled: CompiledCypher | None, spec: QuerySpecification[Any]) -> str | None:
+        """
+        The graph whose write floor is raised before the statement runs, where it may write a moment in a time zone by
+        name (drivine-cypher-spec#255): a compiled statement the module says so of, or a save of a value that holds one
+        (QuerySpecification.raises_floor). None otherwise.
+        """
+        if (compiled is not None and compiled.raises_floor) or spec.raises_floor:
+            return self.graph
+        return None
 
     def start_transaction(self) -> None:
         concurrency.blocking(self.session.begin, on=self.session.thread)
@@ -148,12 +171,12 @@ class SqliteConnection(Connection):
 
 def _compiled(
     spec: QuerySpecification[Any], graph: str, vector_indexes: Sequence[VectorIndexEntry] = ()
-) -> tuple[str, Any, bool]:
+) -> tuple[str, Any, CompiledCypher | None]:
     """
-    The statement as SQLite reads it, with its values, and whether it is compiled Cypher: a Cypher statement is
-    compiled to SQL over the graph's tables, opening with `/* drivine:json */`, so its values are read as JSON, knowing
-    the graph's `vector_indexes` (see vector_index_catalog). A skip and a limit are written as SQLite reads them, the
-    limit first, and none (-1) where only a skip is given.
+    The statement as SQLite reads it, with its values, and the compiled statement where it is Cypher: a Cypher
+    statement is compiled to SQL over the graph's tables, opening with `/* drivine:json */`, so its values are read as
+    JSON, knowing the graph's `vector_indexes` (see vector_index_catalog). A skip and a limit are written as SQLite
+    reads them, the limit first, and none (-1) where only a skip is given.
     """
     sql, cypher = cypher_compiled(spec, "SQLITE", graph, vector_indexes=vector_indexes)
     if cypher is not None:
@@ -167,7 +190,7 @@ def _compiled(
         *([f"LIMIT {spec._limit if spec._limit is not None else -1}"] if spec._limit is not None or spec._skip else []),
         *([f"OFFSET {spec._skip}"] if spec._skip else []),
     ]
-    return " ".join([statement.text, *paged]), spec.parameters, cypher is not None
+    return " ".join([statement.text, *paged]), spec.parameters, cypher
 
 
 def _replanned(spec: QuerySpecification[T], catch_up: FullTextCatchUp) -> QuerySpecification[T]:

@@ -209,7 +209,7 @@ DATABASE_PASSWORD=…
 DATABASE_DEFAULT_GRAPH_PATH=drivine   # names the graph's tables; this is the default
 ```
 
-The graph's name names tables, so it is letters, digits and underscores, begins with a letter, and is at most 49
+The graph's name names tables, so it is letters, digits and underscores, begins with a letter, and is at most 47
 characters; Postgres folds it to lower case. The tables are made on the first connection when they aren't there, as on
 Oracle, whatever is sent first: Cypher or SQL through the persistence manager, a statement of the object manager, or a
 schema change. A user who may read the tables but not make them works once they are made. A store an earlier version

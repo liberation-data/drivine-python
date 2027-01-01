@@ -316,7 +316,7 @@ async def test_a_range_index_is_made_recorded_matched_again_and_read_by_a_lookup
 async def test_an_index_dropped_by_hand_is_not_listed_and_is_made_again_when_asked_for(gom, pm):
     spec = range_index("Person", "name")
     await gom.indexes.ensure(spec)
-    [index] = await rows(pm, "SELECT name FROM sqlite_master WHERE type = 'index' AND name LIKE 'drivine_ix_%'")
+    [index] = await rows(pm, "SELECT name FROM sqlite_master WHERE type = 'index' AND name LIKE 'drivine_ix2_%'")
     await rows(pm, f"DROP INDEX {index['name']}")
     assert await gom.indexes.list("RANGE") == []
     assert (await gom.indexes.ensure(spec)).status == "CREATED"

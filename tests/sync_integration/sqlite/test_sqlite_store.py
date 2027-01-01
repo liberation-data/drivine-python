@@ -295,7 +295,7 @@ def test_a_range_index_is_made_recorded_matched_again_and_read_by_a_lookup(gom, 
 def test_an_index_dropped_by_hand_is_not_listed_and_is_made_again_when_asked_for(gom, pm):
     spec = range_index("Person", "name")
     gom.indexes.ensure(spec)
-    [index] = rows(pm, "SELECT name FROM sqlite_master WHERE type = 'index' AND name LIKE 'drivine_ix_%'")
+    [index] = rows(pm, "SELECT name FROM sqlite_master WHERE type = 'index' AND name LIKE 'drivine_ix2_%'")
     rows(pm, f"DROP INDEX {index['name']}")
     assert gom.indexes.list("RANGE") == []
     assert (gom.indexes.ensure(spec)).status == "CREATED"

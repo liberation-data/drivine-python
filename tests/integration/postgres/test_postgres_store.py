@@ -274,10 +274,11 @@ async def test_makes_a_graphs_tables_when_its_managers_first_statement_is_a_sche
 
 
 def test_refuses_a_graph_name_that_cant_name_its_tables_within_63_characters():
-    assert len(PostgresGraph(f"g{'x' * 48}").name) == 49
-    with pytest.raises(DrivineError, match="can't name a graph on Postgres"):
-        PostgresGraph(f"g{'x' * 49}")
-    assert len(PostgresGraph(f"g{'x' * 48}").vectors("Label", "embedding")) + 2 <= 63
+    assert len(PostgresGraph(f"g{'x' * 46}").name) == 47
+    with pytest.raises(DrivineError, match="cannot name a graph on Postgres"):
+        PostgresGraph(f"g{'x' * 47}")
+    # The longest name it gives an object, a uniqueness constraint's of nothing readable, and the `_t` beside it.
+    assert len(PostgresGraph(f"g{'x' * 46}").object_name("uq", ["\u00e9"])) + 2 <= 63
 
 
 async def test_deletes_a_views_root_with_every_node_it_reaches_or_only_those_left_with_nothing_else(
@@ -320,7 +321,7 @@ async def test_records_an_index_as_drivine4j_does_reads_a_filter_through_it_and_
     spec = range_index("Ticket", "title")
     assert (await gom.indexes.ensure(spec)).status == "CREATED"
     assert (await gom.indexes.ensure(spec)).status == "ALREADY_MATCHING"
-    name = GRAPH.object_name("ix2", ["Ticket", "title"])  # store layout 2's name, the module's
+    name = GRAPH.object_name("ix", ["Ticket", "title"])  # store layout 2's name, the module's
     recorded = await pm.query(
         QuerySpecification[Any](
             f"SELECT kind, properties, object_name FROM {GRAPH.catalog} WHERE label = 'Ticket' AND kind = 'RANGE_INDEX'"

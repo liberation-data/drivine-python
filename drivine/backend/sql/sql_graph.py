@@ -8,8 +8,17 @@ from drivine.drivine_error import DrivineError
 DEFAULT_GRAPH = "drivine"
 """The graph a manager on a SQL store works on when none is named."""
 
-_LONGEST_ADDED = len("_v__") + 8 + 2
-"""What the longest name a graph gives an object adds to the graph's own: `_v__`, a hash and the `_t` beside it."""
+LAYOUT = "2"
+"""
+The store layout the objects a graph makes beside its tables hold values in, which their names carry after the kind
+(`<graph>_ix2_…`), so an earlier layout's object is never taken for this one's (the Cypher spec's `names`).
+"""
+
+_LONGEST_ADDED = len(f"_uq{LAYOUT}__") + 8 + 2
+"""
+What the longest name a graph gives an object adds to the graph's own: `_uq2__`, a hash of 8 with nothing readable, and
+the `_t`, `_i` or `_r` of an object made beside it (the Cypher spec's `refusals`).
+"""
 
 
 class SqlGraph:
@@ -27,8 +36,9 @@ class SqlGraph:
         longest = max_object_name - _LONGEST_ADDED
         if not re.match(rf"^[A-Za-z][A-Za-z0-9_]{{0,{longest - 1}}}$", name):
             raise DrivineError(
-                f"'{name}' can't name a graph on {engine}: it names tables, so it is letters, digits and underscores, "
-                f"beginning with a letter, at most {longest}."
+                f"'{name}' cannot name a graph on {engine}: it names tables, so it is letters, digits and underscores, "
+                f"begins with a letter, and is at most {longest} long, so that what it names fits in {engine}'s "
+                f"{max_object_name}."
             )
         self.name = name
         self._max_object_name = max_object_name
@@ -56,15 +66,17 @@ class SqlGraph:
 
     def object_name(self, kind: str, parts: Sequence[str]) -> str:
         """
-        A name for an object of `kind` made for `parts`, as drivine4j names it, so the JVM, Node and Python make one:
-        the graph's name, the kind, what of the parts reads as a name, and a hash of the parts (Java's String.hashCode),
-        leaving room for the `_t` or `_i` an object made beside it adds within the longest name the store allows.
+        A name for an object of `kind` made for `parts`, as drivine4j names it and the Cypher spec's `names` pins, so
+        the JVM, Node and Python make one: `<graph>_<kind><layout>_<readable>_<hash>`, the graph's name, the kind and
+        the store layout (`LAYOUT`), what of the parts reads as a name, and a hash of the parts (Java's
+        String.hashCode), leaving room for the `_t` or `_i` an object made beside it adds within the longest name the
+        store allows.
         """
         hashed = format(_java_hash("\u0000".join(parts)) & 0xFFFFFFFF, "x")
-        fixed = len(f"{self.name}_{kind}__{hashed}") + 2
+        fixed = len(f"{self.name}_{kind}{LAYOUT}__{hashed}") + 2
         room = min(max(self._max_object_name - fixed, 0), 40)
         readable = "".join(re.sub(r"[^A-Za-z0-9]", "", it) for it in parts)[:room]
-        return f"{self.name}_{kind}_{readable}_{hashed}"
+        return f"{self.name}_{kind}{LAYOUT}_{readable}_{hashed}"
 
 
 def both_ways_of(edges: str) -> str:

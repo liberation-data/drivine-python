@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -100,6 +101,12 @@ class TestTheModulesAnswers:
         assert statements.gate is not None
         assert statements.gate.declaration == {"writes": 1, "function": "drivine_writes_1"}
         assert statements.gate.sqlite_floor_refusal == "no such function: drivine_writes_"
+
+    @pytest.mark.parametrize("store", ["postgres", "oracle"])
+    def test_postgres_and_oracle_have_no_floor_to_raise_and_no_refusal_told_by_its_message(self, store: Any):
+        statements = store_statements(store, GRAPH)
+        assert statements.raise_floor is None
+        assert statements.gate is None or statements.gate.sqlite_floor_refusal is None
 
     def test_a_statement_that_writes_a_moment_in_a_zone_by_name_raises_the_floor_and_one_that_doesnt_raises_none(
         self,
@@ -202,6 +209,19 @@ class TestTheSession:
             finally:
                 other.close()
             assert floor_of(path) == []
+        finally:
+            session.close()
+
+    def test_a_module_with_no_statements_that_raise_the_floor_fails_the_write_before_it_runs(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        older = replace(store_statements("sqlite", GRAPH), raise_floor=None)
+        monkeypatch.setattr("drivine.backend.store_statements.store_statements", lambda *_: older)
+        session = session_at(str(tmp_path / "graph.db"))
+        try:
+            with pytest.raises(DrivineError, match="wrote no statements that raise a SQLite store's write floor"):
+                session.query_writing(f"INSERT INTO {GRAPH}_node (labels, props) VALUES ('[]', '{{}}')", {}, GRAPH)
+            assert session.query(f"SELECT COUNT(*) AS n FROM {GRAPH}_node", {}) == [{"n": 0}]
         finally:
             session.close()
 

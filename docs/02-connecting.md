@@ -402,8 +402,8 @@ database in memory or in a temporary file. There is no migration: make a new fil
   than this one, and a connection you open yourself, is refused each update of the graph's nodes and relationships
   (`no such function: drivine_writes_1`); reads, inserts and deletes go on. A store a later Drivine raised the floor of
   refuses this one's updates so, with a `DrivineError` that says to upgrade Drivine. A Python `datetime` with a
-  `ZoneInfo` is still written at its offset alone, and raises no floor. Postgres and Oracle refuse a moment in a time
-  zone by name.
+  `ZoneInfo` is still written at its offset alone, and raises no floor. A store layout migration that rewrites a row
+  holding such a moment raises the floor too. Postgres and Oracle refuse a moment in a time zone by name.
 
 **What a transaction gives.** Each connection writes ahead to a log, enforces foreign keys and waits for a locked file
 for up to its busy timeout, 30 seconds by default.

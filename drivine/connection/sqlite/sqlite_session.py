@@ -404,9 +404,13 @@ class SqliteSession:
         """
         Commits the open transaction: refused where SQLite rolled it back itself, which only a rollback ends. One SQLite
         refuses to commit with the transaction still open, as it does one breaking a deferred foreign key, is left open,
-        for the caller to roll back. A write floor the transaction raised is counted raised once it has committed.
+        for the caller to roll back. A write floor the transaction raised is counted raised once it has committed, and
+        is raised again just before, as a ROLLBACK TO a savepoint may have undone it after the transaction's last
+        statement that raised it.
         """
         raised = self._floors_pending
+        for _, graph in sorted(raised):
+            self.raise_floor(graph)
         self._guarded(lambda: self.connection.execute("COMMIT").close())
         if not self.connection.in_transaction:
             self._floors_committed(raised)

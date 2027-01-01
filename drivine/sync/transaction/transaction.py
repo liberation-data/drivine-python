@@ -140,7 +140,7 @@ class Transaction:
             except Exception as error:
                 # Not two-phase: those committed stay committed, and the rest are rolled back.
                 self._rollback(connections[index + 1 :])
-                raise DrivineError(f"Committing transaction {self.id} on {it.provider.name} failed.") from error
+                raise DrivineError(f"Committing transaction {self.id} on {it.provider.name} failed: {error}") from error
 
     def _rollback(self, connections: list[_QueuedConnection]) -> None:
         for it in connections:
@@ -159,11 +159,20 @@ class Transaction:
         with self._connecting:
             queued = self._connections.get(key)
             if queued is None:
-                connection = provider.connect()
+                # A failure to connect or begin reaches the caller as a statement's does, a driver's as a DrivineError
+                # with its text, the statement and the driver's exception as its cause; a DrivineError as it is.
+                try:
+                    connection = provider.connect()
+                except DrivineError:
+                    raise
+                except Exception as error:
+                    raise DrivineError.with_root_cause(error, spec) from error
                 try:
                     connection.start_transaction()
                 except BaseException as error:
                     connection.release(error)
+                    if isinstance(error, Exception) and not isinstance(error, DrivineError):
+                        raise DrivineError.with_root_cause(error, spec) from error
                     raise
                 queued = _QueuedConnection(provider, connection)
                 self._connections[key] = queued

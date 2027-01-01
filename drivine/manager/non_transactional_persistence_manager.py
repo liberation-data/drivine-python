@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from drivine.connection.connection import Connection
 from drivine.connection.connection_provider import ConnectionProvider
@@ -47,7 +47,7 @@ class NonTransactionalPersistenceManager(PersistenceManager):
                 self.schema_commands = SchemaCommands.standalone(self.provider)
             await self.schema_commands.run(ddl)
             return []
-        connection = await self.provider.connect()
+        connection = await self._connected(spec)
         try:
             results = await connection.query(spec)
         except Exception as error:
@@ -60,7 +60,7 @@ class NonTransactionalPersistenceManager(PersistenceManager):
         return results
 
     async def open_cursor(self, spec: CursorSpecification[T]) -> Cursor[T]:
-        connection = await self.provider.connect()
+        connection = await self._connected(spec)
         try:
             cursor = await connection.open_cursor(spec)
         except BaseException as error:
@@ -68,7 +68,20 @@ class NonTransactionalPersistenceManager(PersistenceManager):
             if isinstance(error, Exception):
                 raise DrivineError.with_root_cause(error, spec) from error
             raise
-        return _ConnectionCursor(cursor, connection)
+        return _ConnectionCursor(cursor, connection, spec)
+
+    async def _connected(self, spec: QuerySpecification[Any]) -> Connection:
+        """
+        A connection to run `spec` on. One that fails to open reaches the caller as a statement's failure does: a
+        driver's as a DrivineError with its text, the statement and the driver's exception as its cause; a DrivineError
+        as it is.
+        """
+        try:
+            return await self.provider.connect()
+        except DrivineError:
+            raise
+        except Exception as error:
+            raise DrivineError.with_root_cause(error, spec) from error
 
 
 class _ConnectionCursor(Cursor[T]):
@@ -76,9 +89,10 @@ class _ConnectionCursor(Cursor[T]):
     A cursor outside a transaction, on a connection of its own, which it releases when it is closed.
     """
 
-    def __init__(self, cursor: Cursor[T], connection: Connection) -> None:
+    def __init__(self, cursor: Cursor[T], connection: Connection, spec: CursorSpecification[T]) -> None:
         self.cursor = cursor
         self.connection = connection
+        self.spec = spec
         self._released = False
 
     async def __anext__(self) -> T:
@@ -88,7 +102,7 @@ class _ConnectionCursor(Cursor[T]):
             raise
         except Exception as error:
             await self.close(error)
-            raise DrivineError.with_root_cause(error) from error
+            raise DrivineError.with_root_cause(error, self.spec) from error
 
     async def close(self, error: BaseException | None = None) -> None:
         if self._released:

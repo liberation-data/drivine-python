@@ -2,7 +2,7 @@
 # change that, and run the script again.
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from drivine.cursor.cursor_specification import CursorSpecification
 from drivine.drivine_error import DrivineError
@@ -49,7 +49,7 @@ class NonTransactionalPersistenceManager(PersistenceManager):
                 self.schema_commands = SchemaCommands.standalone(self.provider)
             self.schema_commands.run(ddl)
             return []
-        connection = self.provider.connect()
+        connection = self._connected(spec)
         try:
             results = connection.query(spec)
         except Exception as error:
@@ -62,7 +62,7 @@ class NonTransactionalPersistenceManager(PersistenceManager):
         return results
 
     def open_cursor(self, spec: CursorSpecification[T]) -> Cursor[T]:
-        connection = self.provider.connect()
+        connection = self._connected(spec)
         try:
             cursor = connection.open_cursor(spec)
         except BaseException as error:
@@ -70,7 +70,20 @@ class NonTransactionalPersistenceManager(PersistenceManager):
             if isinstance(error, Exception):
                 raise DrivineError.with_root_cause(error, spec) from error
             raise
-        return _ConnectionCursor(cursor, connection)
+        return _ConnectionCursor(cursor, connection, spec)
+
+    def _connected(self, spec: QuerySpecification[Any]) -> Connection:
+        """
+        A connection to run `spec` on. One that fails to open reaches the caller as a statement's failure does: a
+        driver's as a DrivineError with its text, the statement and the driver's exception as its cause; a DrivineError
+        as it is.
+        """
+        try:
+            return self.provider.connect()
+        except DrivineError:
+            raise
+        except Exception as error:
+            raise DrivineError.with_root_cause(error, spec) from error
 
 
 class _ConnectionCursor(Cursor[T]):
@@ -78,9 +91,10 @@ class _ConnectionCursor(Cursor[T]):
     A cursor outside a transaction, on a connection of its own, which it releases when it is closed.
     """
 
-    def __init__(self, cursor: Cursor[T], connection: Connection) -> None:
+    def __init__(self, cursor: Cursor[T], connection: Connection, spec: CursorSpecification[T]) -> None:
         self.cursor = cursor
         self.connection = connection
+        self.spec = spec
         self._released = False
 
     def __next__(self) -> T:
@@ -90,7 +104,7 @@ class _ConnectionCursor(Cursor[T]):
             raise
         except Exception as error:
             self.close(error)
-            raise DrivineError.with_root_cause(error) from error
+            raise DrivineError.with_root_cause(error, self.spec) from error
 
     def close(self, error: BaseException | None = None) -> None:
         if self._released:

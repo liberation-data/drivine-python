@@ -4,7 +4,7 @@ from typing import Any
 
 from drivine.backend.cypher import label_expression, quote_name
 from drivine.backend.cypher_grammar import CypherGrammar
-from drivine.backend.cypher_stamps import LOCK, STAMP, changes, restamp
+from drivine.backend.cypher_stamps import STAMP, changes, lock, restamp
 from drivine.backend.fragment_group import FragmentGroup
 from drivine.backend.graph_statement import GraphStatement
 from drivine.backend.save_statement_builder import id_of, object_props
@@ -45,7 +45,7 @@ class FragmentBatchStatement:
             writes = [*vector_sets, *lower_copies.clauses("n", group.model.lower_copied)]
             parts.append(
                 f"FOREACH (row IN $rows{i} | MERGE (n{label_expression(group.model.labels)} {{{id_}: row.id}}) "
-                f"SET n.{LOCK} = true REMOVE n.{LOCK} SET {restamp('n', changed)} SET n += row.props "
+                f"{lock('n')} SET {restamp('n', changed)} SET n += row.props "
                 f"{' '.join(writes)})"
             )
         for i, group in enumerate(groups):

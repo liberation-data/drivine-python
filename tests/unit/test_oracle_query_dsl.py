@@ -137,9 +137,13 @@ def test_the_hint_is_written_once_after_a_loads_first_select_and_no_note_of_it_i
     # A filter of a view's root, and a search's filter, are hinted in the statement too.
     views = rendered(Query(where=refs(ScoredView).scored.name.eq("Ada")), view)
     assert backend.load_all_views(view, views.where).text.startswith(f"SELECT {HINT} ")
-    nearest = backend.nearest(scored, NearestSearch("Scored", "e", "COSINE", 3, where_of(q.name.eq("Ada"))))
+    nearest = backend.nearest(
+        scored, NearestSearch("Scored", "e", "COSINE", 3, where_of(q.name.eq("Ada")), dimensions=3)
+    )
     assert nearest.text.startswith(f"SELECT {HINT} JSON_OBJECT('value'")
-    assert "JOIN drivine_node n_ ON (n_.nid = s.nid + 0 AND s.nid = n_.nid + 0)" in nearest.text
+    # The module's candidates are node rows already, read as the root's row without the node table again.
+    assert ") n_\nWHERE " in nearest.text
+    assert "JOIN drivine_node n_" not in nearest.text
 
 
 def test_the_hint_is_written_after_a_deletes_delete_and_in_a_block_on_the_statement_the_filter_is_in():
@@ -329,7 +333,7 @@ def test_a_searchs_a_cascades_and_a_grouped_reads_filter_say_the_stored_function
     where = where_of(q.meta.eq({"a": None}))
     rooted = where_of(refs(LocationHierarchy).location.name.eq({"a": None}), hierarchy)
     for statement in (
-        backend.nearest(scored, NearestSearch("Scored", "e", "COSINE", 3, where)),
+        backend.nearest(scored, NearestSearch("Scored", "e", "COSINE", 3, where, dimensions=3)),
         backend.matching(scored, MatchingSearch("Scored", ("name",), 3, where, text="ada")),
         backend.delete(hierarchy, rooted, CascadeType.DELETE_ALL),
         backend.cascade_depth_checks(hierarchy, rooted)[0].statement,

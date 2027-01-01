@@ -60,7 +60,8 @@ class GraphStatement:
     """
     vector_parameter: str = field(default="_vector", kw_only=True)
     """
-    What a vector search binds its query vector under: `_vector`, or on SQLite the name the module's plan gives it.
+    What a vector search binds its query vector under: `_vector`, or on a SQL store the name the module's plan gives
+    it.
     """
     casing_inline: str | None = field(default=None, kw_only=True)
     """

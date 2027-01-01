@@ -5,8 +5,8 @@ from dataclasses import replace
 from typing import Any
 
 from drivine.backend.graph_statement import FullTextCatchUp, GraphStatement
-from drivine.backend.matching_search import INDEX_LIMIT_CEILING, MatchingSearch, searched_labels
-from drivine.backend.nearest_search import NearestSearch
+from drivine.backend.matching_search import MatchingSearch, searched_labels
+from drivine.backend.nearest_search import NearestSearch, planned
 from drivine.backend.sql.fragments import FRAGMENT_ROOT_ROW as ROW
 from drivine.backend.sqlite.sqlite_graph import (
     JSON_ROWS,
@@ -15,8 +15,7 @@ from drivine.backend.sqlite.sqlite_graph import (
     node_document,
 )
 from drivine.backend.sqlite.sqlite_views import SqliteViews
-from drivine.cypher.shared_compiler import VectorSearchPlan, full_text_search, vector_search
-from drivine.drivine_error import DrivineError
+from drivine.cypher.shared_compiler import VectorSearchPlan, full_text_search
 from drivine.model.graph_view_model import GraphViewModel
 from drivine.model.target_model import TargetModel
 
@@ -67,25 +66,8 @@ class SqliteSearch:
         return replace(statement, catch_up=FullTextCatchUp(planned.behind, planned.catch_up))
 
     def nearest_plan(self, target: TargetModel, search: NearestSearch) -> VectorSearchPlan:
-        """
-        The module's plan of the search's candidates: see `nearest`. The module takes a Java int, so a larger top_k or
-        search_k, which SQLite's own LIMIT took, asks it for the most it can.
-        """
-        root = target.root if isinstance(target, GraphViewModel) else target
-        if search.dimensions is None:
-            raise DrivineError("A vector search on SQLite needs the size of the vector searched for.")
-        return vector_search(
-            "SQLITE",
-            self.graph.name,
-            root.labels,
-            search.property,
-            search.similarity,
-            search.dimensions,
-            min(search.limit if search.limit is not None else search.k, INDEX_LIMIT_CEILING),
-            min(search.k, INDEX_LIMIT_CEILING) if search.limit is not None else None,
-            search.partition_label,
-            search.index,
-        )
+        """The module's plan of the search's candidates: see `nearest` and `nearest_search.planned`."""
+        return planned("SQLITE", self.graph.name, target, search)
 
     def matching(self, target: TargetModel, search: MatchingSearch) -> GraphStatement:
         """

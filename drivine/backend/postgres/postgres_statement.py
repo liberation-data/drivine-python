@@ -23,7 +23,7 @@ class PostgresStatement(GraphStatement):
     def of(statement: GraphStatement) -> PostgresStatement:
         """
         The statement, its rows read as a Postgres backend's are, with what it runs first and the name it binds its
-        query vector under, as SQLite's search gives them.
+        query vector under, as a search gives them.
         """
         return PostgresStatement(
             statement.text,
@@ -37,6 +37,11 @@ class PostgresStatement(GraphStatement):
         given = dict(more or {})
         if self.id_key is not None and given.get("id") is not None:
             given["id"] = self.id_key(given["id"])
+        vector = given.get(self.vector_parameter)
+        if isinstance(vector, list):
+            # A search's query vector, which the module's plan casts to pgvector's `vector`: bound as floats, as
+            # psycopg binds a list of whole numbers as smallint[] or integer[], of which pgvector casts only the latter.
+            given[self.vector_parameter] = [float(it) for it in cast(list[Any], vector)]
         return super().spec(given).map(value_of)
 
     def keying_id(self, key: Callable[[Any], str]) -> PostgresStatement:

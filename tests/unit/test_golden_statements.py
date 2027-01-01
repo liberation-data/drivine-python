@@ -123,7 +123,9 @@ def oracle_statements() -> dict[str, str]:
         **written(backend, SQL_WHERE, True),
         "Person.nearest.indexed": backend.nearest(
             person,
-            NearestSearch("Person", "embedding", "EUCLIDEAN", 20, limit=5, table="drivine_v_Personembedding_1a2b3c"),
+            NearestSearch(
+                "Person", "embedding", "EUCLIDEAN", 20, limit=5, table="drivine_v2_Personembedding_1a2b3c", dimensions=3
+            ),
         ).text,
         "Person.matching.indexed": backend.matching(
             person,
@@ -312,11 +314,11 @@ def written_cases(backend: GraphBackend, where: str, orphans: bool) -> dict[str,
 
 def searches(registry: ModelRegistry, backend: GraphBackend, where: str) -> dict[str, GraphStatement]:
     """
-    The vector and full-text searches TypeScript's golden test writes, written alike. On SQLite, whose search the
+    The vector and full-text searches TypeScript's golden test writes, written alike. On a SQL store, whose search the
     module plans for the size of the vector searched for, by a vector of 3, as load_nearest gives it.
     """
     person, career = registry.fragment(Person), registry.view(PersonCareer)
-    size = 3 if isinstance(backend, SqliteBackend) else None
+    size = 3 if isinstance(backend, SqliteBackend | PostgresBackend | OracleBackend) else None
     vector = NearestSearch("Person", "embedding", "COSINE", 5, dimensions=size)
     text = MatchingSearch("Person", ("name", "bio"), 10, text="graph database")
     return {

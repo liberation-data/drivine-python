@@ -310,7 +310,8 @@ END;""")
         The statement giving the name of the table a vector index is over, for the index over the label's property,
         recorded as drivine4j records it or as this library did before: one row, or none when the index was not made.
         Given `dimensions`, only an index made for embeddings of that size: Oracle refuses to measure a vector against
-        an index of another size (ORA-51808), so a search by it measures every node instead.
+        an index of another size (ORA-51808), so a search by it measures every node instead. A search reads only
+        whether there is a row: the shared module names the table it reads, as layout 2 names it (see OracleSearch).
         """
         recorded, earlier = recorded_as("VECTOR")
         bindings: dict[str, Any] = {

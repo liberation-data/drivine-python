@@ -242,6 +242,25 @@ class TestTheSession:
         finally:
             session.close()
 
+    def test_a_floor_a_rollback_to_a_savepoint_undid_is_raised_again_by_the_transactions_next_statement(
+        self, tmp_path: Path
+    ):
+        # The floor pending in a transaction is no floor held: a ROLLBACK TO undoes its statements, and the commit that
+        # follows would otherwise count the store raised with no floor in it.
+        path = str(tmp_path / "graph.db")
+        session = session_at(path)
+        try:
+            session.begin()
+            session.execute("SAVEPOINT before_floor", {}).close()
+            session.query_writing("SELECT 1 AS one", {}, GRAPH)
+            session.execute("ROLLBACK TO before_floor", {}).close()
+            session.execute("RELEASE before_floor", {}).close()
+            session.query_writing("SELECT 1 AS one", {}, GRAPH)
+            session.commit()
+            assert floor_of(path) == [1]
+        finally:
+            session.close()
+
     def test_a_statement_that_fails_rolls_its_own_transactions_floor_back_with_it(self, tmp_path: Path):
         path = str(tmp_path / "graph.db")
         session = session_at(path)

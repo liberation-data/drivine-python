@@ -339,10 +339,12 @@ class SqliteSession:
         graph's tables call the write level's function, `drivine_writes_1`, which the module's extension registers on
         this connection and an earlier Drivine's doesn't, so that one's updates are refused and its reads, inserts and
         deletes go on. Each statement is safe to run again, so it is run once for each store in the process: not again
-        once a transaction that raised it committed, and again after one rolled back, which left no floor.
+        once a transaction that raised it committed, and again after one rolled back, which left no floor. Within the
+        transaction that raises it, it runs before each such statement, as a ROLLBACK TO a savepoint may have undone it.
         """
         key = self._floor_key(graph)
-        if key in self._floors_pending or self._floor_raised(key):
+        # Not skipped for a floor pending in this transaction: a ROLLBACK TO a savepoint may have undone it.
+        if self._floor_raised(key):
             return
         from drivine.backend.store_statements import store_statements
 

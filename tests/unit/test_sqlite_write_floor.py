@@ -508,3 +508,20 @@ class TestTheConnection:
                 session.execute("SELECT quoting(?)", ["no such function: drivine_writes_1"]).close()
         finally:
             session.close()
+
+    def test_a_functions_error_whose_whole_message_is_a_value_like_the_floors_refusal_is_left_as_it_is(
+        self, tmp_path: Path
+    ):
+        # A host function's error, the user's value alone as its whole message, reads just as SQLite's own for the
+        # missing function: it is told apart as apsw raises it as the function raised it, with no SQLite result code.
+        session = session_at(str(tmp_path / "graph.db"))
+        try:
+
+            def quoting(value: str) -> None:
+                raise apsw.SQLError(value)
+
+            session.connection.create_scalar_function("quoting", quoting, 1)
+            with pytest.raises(apsw.SQLError, match="^no such function: drivine_writes_1$"):
+                session.execute("SELECT quoting(?)", ["no such function: drivine_writes_1"]).close()
+        finally:
+            session.close()

@@ -86,6 +86,7 @@ class SchemaExecutor:
         if isinstance(statement, NativeOperation):
             return self._native(statement)
         connection = self.provider.connect()
+        spec: QuerySpecification[Any] | None = None
         try:
             spec = QuerySpecification[Any](statement).bind(bindings)
             spec.casing_inline = casing_inline
@@ -96,7 +97,7 @@ class SchemaExecutor:
                 rows = connection.query(spec)
         except Exception as error:
             connection.release(error)
-            raise DrivineError.with_root_cause(error) from error
+            raise DrivineError.with_root_cause(error, spec) from error
         connection.release()
         # Postgres and SQLite give a row as a record of its columns, where the graph engines give one column as its
         # value.

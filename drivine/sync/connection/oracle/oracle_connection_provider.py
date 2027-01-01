@@ -189,9 +189,12 @@ class OracleConnectionProvider(ConnectionProvider):
     def _connection(self, pool: Any, connection: Any) -> OracleConnection:
         """The pool's `connection` as Drivine's, named by its session's id."""
         cursor = connection.cursor()
-        cursor.execute("SELECT SYS_CONTEXT('USERENV', 'SID') FROM dual")
-        row = cursor.fetchone()
-        cursor.close()
+        try:
+            cursor.execute("SELECT SYS_CONTEXT('USERENV', 'SID') FROM dual")
+            row = cursor.fetchone()
+        finally:
+            # Closed however the query ends, as `OracleConnection.query` closes its own (drivine-python#695).
+            cursor.close()
 
         def give_back(it: Any) -> None:
             self._give_back(pool, it)

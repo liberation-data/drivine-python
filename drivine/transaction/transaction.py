@@ -138,7 +138,7 @@ class Transaction:
             except Exception as error:
                 # Not two-phase: those committed stay committed, and the rest are rolled back.
                 await self._rollback(connections[index + 1 :])
-                raise DrivineError(f"Committing transaction {self.id} on {it.provider.name} failed.") from error
+                raise DrivineError(f"Committing transaction {self.id} on {it.provider.name} failed: {error}") from error
 
     async def _rollback(self, connections: list[_QueuedConnection]) -> None:
         for it in connections:
@@ -157,11 +157,20 @@ class Transaction:
         async with self._connecting:
             queued = self._connections.get(key)
             if queued is None:
-                connection = await provider.connect()
+                # A failure to connect or begin reaches the caller as a statement's does, a driver's as a DrivineError
+                # with its text, the statement and the driver's exception as its cause; a DrivineError as it is.
+                try:
+                    connection = await provider.connect()
+                except DrivineError:
+                    raise
+                except Exception as error:
+                    raise DrivineError.with_root_cause(error, spec) from error
                 try:
                     await connection.start_transaction()
                 except BaseException as error:
                     await connection.release(error)
+                    if isinstance(error, Exception) and not isinstance(error, DrivineError):
+                        raise DrivineError.with_root_cause(error, spec) from error
                     raise
                 queued = _QueuedConnection(provider, connection)
                 self._connections[key] = queued

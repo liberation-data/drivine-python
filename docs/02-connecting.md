@@ -403,6 +403,13 @@ for up to its busy timeout, 30 seconds by default.
 - Reads outside a transaction don't wait for a writer: each reads the file as it last was.
 - Saves, patches and deletes outside a transaction are run again when SQLite turns them away as contended
   (`SQLITE_BUSY`).
+- A transaction SQLite rolls back itself, as it does on a full disk, an I/O error, running out of memory, an
+  interrupted statement or a trigger's `RAISE(ROLLBACK, …)`, is over: each statement after it, a search, a cursor's
+  next read and the commit are refused with a `DrivineError` naming the failure, until it is rolled back. A unit of
+  work that catches the failure and goes on fails, and keeps none of its writes.
+- A commit that fails with SQLite still in the transaction, as one a deferred foreign key left unsatisfied refuses,
+  leaves it open to be rolled back, as a unit of work does. A connection is never given back to the pool inside a
+  transaction: release rolls back one still open, and closes a connection whose rollback fails.
 - Each statement Drivine writes applies whole or not at all.
 - A connection you open yourself, with `sqlite3.connect`, has none of this: no foreign keys, no write lock taken as a
   transaction begins, no warning, Python's wait of 5 seconds for a locked file rather than 30, and none of Drivine's

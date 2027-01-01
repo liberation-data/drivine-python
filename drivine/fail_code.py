@@ -80,19 +80,20 @@ CODES: dict[str, FailCode] = {
 """Each code a failure may carry, by its text: host.yaml's `failures.codes`."""
 
 PATTERN = re.compile(
-    r"(?:^|[^0-9A-Za-z_>])(DRIVINE_NOT_HELD|[0-9A-Z]{5}(?:>[0-9A-Z]{5})*)(?:;(Neo\.[A-Za-z]+\.[A-Za-z]+\.[A-Za-z]+))?\|"
+    r"(?:^|[^0-9A-Za-z_>])(DRIVINE_NOT_HELD|[0-9A-Z]{5}(?:>[0-9A-Z]{5}){0,7})(?:;(Neo\.[A-Za-z]+\.[A-Za-z]+\.[A-Za-z]+))?\|"
 )
 """A code in a store's error text, group 1, and the Neo4j error code after it where the failure has another than its
 code's, group 2: host.yaml's `failures.pattern`."""
 
 CONTEXT = re.compile(
-    r"\s+(?:Where|Detail|Hint|Position|Location|CONTEXT|DETAIL|HINT|QUERY|STATEMENT|LINE [0-9]+):|ORA-06512:",
-    re.ASCII,
+    r"(?<![ \t\n\x0B\f\r])[ \t\n\x0B\f\r]+(?:Where|Detail|Hint|Position|Location|CONTEXT|DETAIL|HINT|QUERY|STATEMENT"
+    r"|LINE [0-9]+):|ORA-06512:|ORA-03301:"
 )
 """Where a store's error turns to its context, which a code is never read in: Postgres's `Where:`, `Detail:` and
-`Hint:` parts, which quote a write's procedure and so the text of its other failures, and Oracle's call stack.
-host.yaml's `failures.context`. Its white space is ASCII's, as drivine4j's Java reads it: a value a failure names that
-holds a no-break space before `Detail:` is the message's."""
+`Hint:` parts, which quote a write's procedure and so the text of its other failures, Oracle's call stack, and Oracle
+23ai's ORA-03301 line, which quotes the row a constraint was broken with. host.yaml's `failures.context`: its white
+space is ASCII's alone, as every regex engine reads it alike, and it is tried only where a run of it starts, so a long
+run is read once."""
 
 
 @dataclass(frozen=True)
@@ -155,14 +156,9 @@ class Carried:
         return self.code.gql_causes
 
 
-_CONTEXT_AT_RUN = re.compile(r"(?<!\s)" + CONTEXT.pattern, re.ASCII)
-"""`CONTEXT`, tried only where a run of white space starts, which finds the same context first: tried from each of a
-run's characters, a long run before no context, as a value a failure names may hold, is read once for each of them."""
-
-
 def before_context(text: str) -> str:
     """The error's text up to its context, which a code is never read in (`CONTEXT`)."""
-    found = _CONTEXT_AT_RUN.search(text)
+    found = CONTEXT.search(text)
     return text[: found.start()] if found else text
 
 
@@ -185,9 +181,9 @@ def carried(text: str, context: bool = True) -> Carried | None:
     return None
 
 
-_ORACLE_HELP = re.compile(r"(?<!\s)\s+(?:Help: )?https://docs\.oracle\.com/\S*$", re.ASCII)
+_ORACLE_HELP = re.compile(r"(?<![ \t\n\x0B\f\r])[ \t\n\x0B\f\r]+(?:Help: )?https://docs\.oracle\.com/\S*$")
 """The link to Oracle's help that Oracle 23ai writes after an error's lines, on a line of its own or on the same: tried
-only where a run of white space starts, as `_CONTEXT_AT_RUN` is."""
+only where a run of white space starts, as `CONTEXT` is."""
 
 _CLOSING = {'"': '"', "(": ")"}
 """The mark a carrier closes the failure's text with, by the one it opens it with: Postgres's cast quotes it."""

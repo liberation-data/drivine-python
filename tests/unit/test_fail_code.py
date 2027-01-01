@@ -96,6 +96,22 @@ def test_sqlites_own_unique_constraint_error_is_neo4js() -> None:
     assert str(error) == str(caught.value)
 
 
+def test_a_sqlite_error_that_quotes_a_result_codes_name_is_not_that_result() -> None:
+    # SQLite's result is read from apsw's number for it, never from the text, which may quote a user's value: an
+    # error of a function that names SQLITE_CONSTRAINT_UNIQUE in its words, as a value it was given, is no broken
+    # constraint (drivine4j's text scan read one as it: liberation-data/drivine4j#1043).
+    connection = apsw.Connection(":memory:")
+
+    def failing(value: str) -> None:
+        raise apsw.SQLError(f"drivine_x: no JSON value: {value}")
+
+    connection.create_scalar_function("failing", failing, 1)
+    quoted = "[SQLITE_CONSTRAINT_UNIQUE] (org.sqlite.SQLiteException: [SQLITE_CONSTRAINT_UNIQUE] UNIQUE constraint"
+    with pytest.raises(apsw.SQLError) as caught:
+        connection.execute("SELECT failing(?)", (quoted,)).fetchall()
+    assert raised(caught.value).gql_status is None
+
+
 def test_sqlites_other_constraint_errors_are_its_own() -> None:
     connection = apsw.Connection(":memory:")
     connection.execute("CREATE TABLE t (k NOT NULL)")

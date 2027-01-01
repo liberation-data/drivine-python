@@ -144,7 +144,7 @@ async def test_reads_the_index_and_not_the_label_for_a_comparison_every_root_mee
     # then a matter of cost, and no proof of the index being read.
     await gom.indexes.ensure(BY_CODE)
     try:
-        labelled = OracleGraph().object_name("lx2", ["OraIssue", "code"]).upper()
+        labelled = OracleGraph().object_name("lx", ["OraIssue", "code"]).upper()
         # Beside another condition, so its statement isn't the uniqueness constraint's test's: the driver's statement
         # cache keeps the EXPLAIN PLAN it ran prepared, and running it again once the indexes changed is refused
         # (ORA-00900).
@@ -165,7 +165,7 @@ async def test_reads_a_uniqueness_constraint_over_the_property_as_it_reads_a_ran
 ):
     await gom.constraints.ensure(UNIQUE_CODE)
     plan = await plan_of(gom, pm, q.code.eq("c42"))
-    assert OracleGraph().object_name("uq2", ["OraIssue", "code"]).upper() in plan
+    assert OracleGraph().object_name("uq", ["OraIssue", "code"]).upper() in plan
     assert "DRIVINE_NODE_LABELS" not in plan
     assert await ids(gom, q.code.eq("c42")) == ["i42"]
 

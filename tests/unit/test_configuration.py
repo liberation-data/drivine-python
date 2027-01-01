@@ -85,7 +85,7 @@ class TestDatabaseRegistry:
 
     def test_postgres_refuses_a_graph_name_that_cant_name_its_tables(self):
         builder = DatabaseRegistry().builder().database_type(DatabaseType.POSTGRES).host("localhost")
-        with pytest.raises(DrivineError, match="can't name a graph on Postgres"):
+        with pytest.raises(DrivineError, match="cannot name a graph on Postgres"):
             builder.database_name("app").default_graph_path("no-dashes").register()
 
 

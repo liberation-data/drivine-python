@@ -52,6 +52,12 @@ class QuerySpecification(Generic[T]):
         vector index's side table, what brings the table up to date before it runs: the connection's `query` runs it
         (see SqliteSession.searched).
         """
+        self.raises_floor = False
+        """
+        Where the object manager wrote a SQLite save of a value that holds a moment in a time zone by name: the
+        connection raises the store's write floor before it runs, in its transaction (drivine-cypher-spec#255, see
+        SqliteSession.raise_floor). A compiled statement says so itself (CompiledCypher.raises_floor).
+        """
         self.casing_inline: str | None = None
         """
         Where the object manager wrote an Oracle statement that calls the graph's functions of casing, the same

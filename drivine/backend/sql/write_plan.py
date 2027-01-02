@@ -7,7 +7,7 @@ from drivine.annotation.direction import Direction
 from drivine.backend.sql.node_writes import NodeWrites
 from drivine.backend.sql.owned_labels import OwnedLabels
 from drivine.backend.sql.root_step import RootStep
-from drivine.backend.sql.value_layout import SqlStore, held_key, write, write_props
+from drivine.backend.sql.value_layout import SqlStore, held_key, raises_floor, write, write_props
 from drivine.model import stamps
 
 WriteReturns = Literal["STAMPS", "EACH_STAMP", "COUNT"]
@@ -50,6 +50,15 @@ class WritePlan:
     def plan(self) -> list[dict[str, Any]]:
         """The steps, as they are bound."""
         return self._steps
+
+    @property
+    def raises_floor(self) -> bool:
+        """
+        Whether a step writes a value that holds a moment in a time zone by name, as the module wrote it (see
+        value_layout.Held.raises_floor): on SQLite the store's write floor is raised before the plan runs
+        (drivine-cypher-spec#255).
+        """
+        return raises_floor(self._steps)
 
     @property
     def shapes_bound(self) -> list[dict[str, Any]]:

@@ -9,7 +9,9 @@ alike. host.yaml's write and read steps pin it.
   (`{"$numberDouble": "2.5"}`, NaN and the infinities too), which Oracle's statements read `JSON(… EXTENDED)` so it
   stays a binary double, and on SQLite an infinity as `9e999`; NaN and an infinity the store holds as no number are
   refused by name. It is the store's JSON text, spliced into the statement's own as it is
-  (see `Held`, and sql_json.to_json), so a float's text is never read back and written again otherwise.
+  (see `Held`, and sql_json.to_json), so a float's text is never read back and written again otherwise. On SQLite a
+  value that holds a moment in a time zone by name raises the store's write floor before it is saved
+  (`Held.raises_floor`, drivine-cypher-spec#255); Postgres and Oracle hold none yet, and refuse it by name.
 - A column a row gives (`read`): each tag read as its text, a TagText that knows the tag's kind, and each escaped key
   unescaped, at any depth.
 
@@ -24,7 +26,7 @@ from __future__ import annotations
 import json
 import math
 from collections.abc import Callable, Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, time, timedelta
 from decimal import Decimal
 from enum import Enum
@@ -42,6 +44,11 @@ class Held:
     """A value as the store's JSON text, spliced into a statement's JSON as it is (see sql_json.to_json)."""
 
     text: str
+    raises_floor: bool = field(default=False, compare=False)
+    """
+    Whether the value holds a moment in a time zone by name, which an earlier Drivine would write back with its zone
+    lost: on SQLite the store's write floor is raised before a statement writes it (see `raises_floor`).
+    """
 
 
 def store_of(graph: Any) -> SqlStore:
@@ -77,11 +84,48 @@ def write(value: Any, store: SqlStore) -> Any:
     from drivine.cypher.shared_compiler import module_text, written
 
     given = module_text({"write": written(made), "store": store}, store)
-    opening = '{"value":'
-    if not given.startswith(opening):
+    answer = _written_answer(given)
+    if answer is None:
         error = json.loads(given).get("error", given)
         raise DrivineError(f"A value can't be written in the store layout: {error}")
-    return Held(given[len(opening) : -1])
+    text, floor = answer
+    return Held(text, raises_floor=floor)
+
+
+_FLOOR_KEY = ',"raisesFloor":'
+"""What follows the value in the module's answer of one that raises a SQLite store's write floor (#255)."""
+
+
+def _written_answer(given: str) -> tuple[str, bool] | None:
+    """
+    The value's text in the module's `{"value": …}` answer to a `write`, spliced out as it is, so a float's text is
+    never read and written again, and whether the answer says it raises the store's write floor (`"raisesFloor": 1`,
+    after the value, drivine-cypher-spec#255); None where it is no such answer. The value is cut where that key
+    begins, never one character before the answer's end, which would keep the key inside the value's text. No JSON
+    value's own text ends with `,"raisesFloor":<digits>`, as an object that holds the key closes after it.
+    """
+    opening = '{"value":'
+    if not given.startswith(opening) or not given.endswith("}"):
+        return None
+    body = given[len(opening) : -1]
+    at = body.rfind(_FLOOR_KEY)
+    if at >= 0 and body[at + len(_FLOOR_KEY) :].isdigit():
+        return body[:at], int(body[at + len(_FLOOR_KEY) :]) > 0
+    return body, False
+
+
+def raises_floor(value: Any) -> bool:
+    """
+    Whether `value`, a statement's parameters, holds a value a save wrote (`Held`) that raises a SQLite store's write
+    floor, at any depth of its maps and lists: the connection raises the floor before it runs such a statement.
+    """
+    if isinstance(value, Held):
+        return value.raises_floor
+    if isinstance(value, Mapping):
+        return any(raises_floor(it) for it in cast(Mapping[Any, Any], value).values())
+    if isinstance(value, (list, tuple)):
+        return any(raises_floor(it) for it in cast(Any, value))
+    return False
 
 
 def write_props(props: Mapping[str, Any], store: SqlStore) -> dict[str, Any]:

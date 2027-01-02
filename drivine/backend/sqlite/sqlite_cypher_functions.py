@@ -81,9 +81,10 @@ def random_uuid() -> str:
 def fail(message: Any) -> None:
     """
     `drivine_fail(text)`: fails the statement with the text, where a compiled statement fails as Neo4j does on a value
-    it reads, such as a precision below 0 for `round()`. SQLite has no expression that fails of its own.
+    it reads, such as a precision below 0 for `round()`. SQLite has no expression that fails of its own. The text starts
+    with Neo4j's code for the failure, which the error carries (see DrivineError.failing).
     """
-    raise DrivineError(arguments.text(message))
+    raise DrivineError.failing(arguments.text(message))
 
 
 _TO_DEGREES = 57.29577951308232

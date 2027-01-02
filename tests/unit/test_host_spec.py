@@ -24,6 +24,7 @@ import pytest
 from psycopg.adapt import AdaptersMap
 from psycopg.pq import Format
 
+from drivine import fail_code
 from drivine.backend.sqlite import sqlite_functions
 from drivine.connection.postgres import postgres_connection
 from drivine.connection.postgres.postgres_connection import PostgresConnection
@@ -38,7 +39,9 @@ from drivine.schema.lower_copy_statements import LOWERING
 from tests.cypher import vector_spec
 from tests.cypher.cypher_spec import Step, canonical, expanded, load, read
 
-CASES: list[dict[str, Any]] = read("host.yaml")["cases"]
+HOST: dict[str, Any] = read("host.yaml")
+CASES: list[dict[str, Any]] = HOST["cases"]
+FAILURES: dict[str, Any] = HOST["failures"]
 
 SHAPES = [
     {"function", "args", "result"},
@@ -48,11 +51,15 @@ SHAPES = [
     {"key", "result"},
     {"write", "result"},
     {"write", "error"},
+    {"failure", "code"},
+    {"failure", "code", "neo4j"},
 ]
 """
 The keys of each kind of step, beside its optional `note`: a function's result, its failure and its order, a read, a
-temporal value's sort key, and a value a save writes, or its refusal.
+temporal value's sort key, a value a save writes, or its refusal, and the code a store's error carries.
 """
+
+FAILURE = {"store", "carrier", "text"}
 
 LAYOUT_HELD = "drivine4j#421 (layout 2)"
 """
@@ -62,9 +69,9 @@ hold comes off when it passes, as the module's own HostSpecTest holds it.
 
 READ = {"store", "nonFinite", "column"}
 
-FUNCTION = re.compile(r"^(?:drivine_[a-z_]+|regexp)$")
-"""Drivine's functions, and `regexp`, which SQLite calls, as `regexp(pattern, text)`, for its operator `text REGEXP
-pattern`."""
+FUNCTION = re.compile(r"^(?:drivine_[a-z_0-9]+|regexp)$")
+"""Drivine's functions, a write level's among them (`drivine_writes_1`, drivine-cypher-spec#255), and `regexp`, which
+SQLite calls, as `regexp(pattern, text)`, for its operator `text REGEXP pattern`."""
 
 REGEXP_OPERATOR = re.compile(r"\bREGEXP\b", re.IGNORECASE)
 QUOTED = re.compile(r"'[^']*'|\"[^\"]*\"")
@@ -179,6 +186,9 @@ async def check_step(monkeypatch: pytest.MonkeyPatch, step: dict[str, Any], wher
     if "write" in step:
         check_write(step, where)
         return
+    if "failure" in step:
+        check_failure(step, where)
+        return
     with database() as connection:
         if LAYOUT_HELD not in str(step.get("note", "")):
             check_function(connection, step, where)
@@ -188,6 +198,22 @@ async def check_step(monkeypatch: pytest.MonkeyPatch, step: dict[str, Any], wher
         except AssertionError:
             return
         pytest.fail(f"{where}: held for layout 2 ({LAYOUT_HELD}), and passing: take the hold off")
+
+
+def check_failure(step: dict[str, Any], where: str) -> None:
+    """
+    The code a store's error carries, as drivine.fail_code reads it: `code` that of the step's `failure.text`, or none,
+    and `neo4j`, where the step gives it, the Neo4j error code the failure raises with.
+    """
+    failure = step["failure"]
+    if set(failure) != FAILURE:
+        raise ValueError(f"{where}: a failure has the keys {FAILURE}")
+    found = fail_code.carried(failure["text"])
+    assert (None if found is None else found.code.code) == step["code"], (
+        f"{where}\nexpected: {step['code']!r}\nfound: {found}"
+    )
+    if "neo4j" in step:
+        assert (None if found is None else found.neo4j) == step["neo4j"], f"{where}: Neo4j's error code"
 
 
 def module_text(request: dict[str, Any]) -> str:
@@ -570,3 +596,30 @@ async def test_the_runner_fails_a_hold_whose_steps_pass_and_does_not_hide_its_ow
 
     with pytest.raises(TypeError, match="a crash"):
         await held(1, "a held step", crash)
+
+
+def test_drivine_reads_the_codes_the_spec_gives() -> None:
+    # Each code a failure carries, its GQLSTATE chain and Neo4j's error code for it, as host.yaml's `failures` gives
+    # them, and no other.
+    given = {it["code"]: (it["name"], it["gqlStatus"], tuple(it["causes"]), it["neo4j"]) for it in FAILURES["codes"]}
+    held = {it.code: (it.name, it.gql_status, it.gql_causes, it.neo4j) for it in fail_code.CODES.values()}
+    assert held == given
+    for code, (_, status, causes, _) in given.items():
+        assert code == ">".join((status, *causes))
+
+
+def test_drivine_reads_a_code_by_the_pattern_and_the_context_the_spec_gives() -> None:
+    assert fail_code.PATTERN.pattern == FAILURES["pattern"]
+    assert fail_code.CONTEXT.pattern == FAILURES["context"]
+    assert FAILURES["format"] == "<code>[;<neo4j>]|<message>"
+
+
+def test_drivine_maps_the_stores_own_errors_the_spec_maps() -> None:
+    given = {
+        (it["store"], error, it.get("message")): (it["code"], it.get("neo4j"))
+        for it in FAILURES["native"]
+        for error in it["error"].split()
+    }
+    held = {(it.store, error, it.message): (it.code, it.neo4j) for it in fail_code.NATIVE for error in it.errors}
+    assert held == given
+    assert all(code in fail_code.CODES for code, _ in given.values())

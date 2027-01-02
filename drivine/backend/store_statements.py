@@ -113,6 +113,47 @@ class StoreStatements:
     """
     stamp: StampStatements
     marker: MarkerStatements
+    raise_floor: list[str] | None = None
+    """
+    On SQLite, what raises the store's write floor (drivine-cypher-spec#255): the floor's table and row, and a trigger
+    on each update of the node and the relationship tables that calls the write level's function, which an earlier
+    Drivine doesn't register, so its updates there are refused and its reads, inserts and deletes go on. Run before a
+    statement or a save that may write a moment in a time zone by name (see SqliteSession.raise_floor). None on the
+    other stores, and from a module older than 0.72.0.
+    """
+    gate: StoreGate | None = None
+    """How a connection declares what it writes, and how the store refuses a client below it (see StoreGate)."""
+
+
+@dataclass(frozen=True)
+class StoreGate:
+    """
+    The store's gate, as the module gives it (its `storeStatements` answer's `gate`, drivine-cypher-spec#623, #255):
+    `declaration`, how each connection declares the layout and the write level it writes, and `refusals`, the store's
+    refusals of a client below it, by their words (`version`, `migrating`), each by the codes, or on SQLite the
+    message, it is told apart by.
+    """
+
+    declaration: dict[str, Any]
+    refusals: dict[str, dict[str, Any]]
+
+    @property
+    def sqlite_floor_refusal(self) -> str | None:
+        """
+        On SQLite, what the error of an update of a store whose write floor the client is below holds: `no such
+        function: drivine_writes_`, as the trigger calls a write level's function the client doesn't register. SQLite
+        raises no code of its own for it, so it is told by this text alone. None on the other stores.
+        """
+        message = self.refusals.get("version", {}).get("message")
+        return message if isinstance(message, str) else None
+
+
+def _gate(given: Any) -> StoreGate | None:
+    """The module's `gate`, `{declaration, refusals}`; None where it gives none."""
+    if not isinstance(given, dict):
+        return None
+    gate = cast("dict[str, Any]", given)
+    return StoreGate(declaration=dict(gate.get("declaration") or {}), refusals=dict(gate.get("refusals") or {}))
 
 
 def _postgres_session(given: Any) -> PostgresSession:
@@ -165,6 +206,8 @@ def store_statements(store: ModuleStore, graph: str | None = None) -> StoreState
                 items_mark=marker["itemsMark"],
                 constraint=marker["constraint"],
             ),
+            raise_floor=given.get("raiseFloor"),
+            gate=_gate(given.get("gate")),
         )
         with _asking:
             _asked[key] = found

@@ -28,6 +28,11 @@ class CompiledCypher:
     `non_finite` says whether the statement was given NaN or an infinity, so its rows may hold the numbers that stand
     for them, as drivine4j's compiler writes them on Postgres: see postgres_non_finite. The shared compiler says it of
     a statement given one (liberation-data/drivine#673).
+
+    `raises_floor` says, on SQLite, that the statement writes and may write a moment in a time zone by name, which an
+    earlier Drivine would write back at its offset alone, its zone lost: the connection raises the store's write floor
+    first, in the statement's transaction, so that earlier Drivine is refused its updates there
+    (drivine-cypher-spec#255, see SqliteSession.raise_floor).
     """
 
     sql: str
@@ -39,3 +44,4 @@ class CompiledCypher:
     calls_stored_fail: bool = False
     calls_stored_casing: bool = False
     non_finite: bool = False
+    raises_floor: bool = False

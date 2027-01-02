@@ -171,25 +171,34 @@ class SqliteSession:
         finally:
             found.close()
 
-    def query_writing(self, statement: str, parameters: Mapping[str, Any] | Sequence[Any]) -> list[dict[str, Any]]:
+    def query_writing(
+        self, statement: str, parameters: Mapping[str, Any] | Sequence[Any], floor: str | None = None
+    ) -> list[dict[str, Any]]:
         """`query` of a statement that writes, in a transaction of its own where none is open: see `writing`."""
-        return self.writing(lambda: self.query(statement, parameters))
+        return self.writing(lambda: self.query(statement, parameters), floor)
 
-    def execute_writing(self, statement: str, parameters: Mapping[str, Any] | Sequence[Any]) -> Rows:
+    def execute_writing(
+        self, statement: str, parameters: Mapping[str, Any] | Sequence[Any], floor: str | None = None
+    ) -> Rows:
         """`execute` of a statement that writes, in a transaction of its own where none is open: see `writing`."""
-        return self.writing(lambda: self.execute(statement, parameters))
+        return self.writing(lambda: self.execute(statement, parameters), floor)
 
-    def writing(self, run: Callable[[], T]) -> T:
+    def writing(self, run: Callable[[], T], floor: str | None = None) -> T:
         """
         What `run` gives, in a transaction of its own where none is open, which takes the write lock as it begins: a
         statement that reads, then writes within it, as compiled Cypher's `drivine_cypher` does, would otherwise be
-        turned away at once where another connection wrote after it began to read, without waiting for the lock.
+        turned away at once where another connection wrote after it began to read, without waiting for the lock. With
+        `floor`, a graph's name, the graph's write floor is raised first, in the same transaction (see `raise_floor`).
         """
         self._refuse_ended()
         if self.in_transaction:
+            if floor is not None:
+                self.raise_floor(floor)
             return run()
         self.begin()
         try:
+            if floor is not None:
+                self.raise_floor(floor)
             done = run()
             self.commit()
         except BaseException:
@@ -307,6 +316,31 @@ class SqliteSession:
         self.connection.execute(f"ROLLBACK TO {savepoint}").close()
         self.connection.execute(f"RELEASE {savepoint}").close()
 
+    def raise_floor(self, graph: str) -> None:
+        """
+        Raises the write floor of the graph `graph`'s store, in the open transaction, just before a statement or a save
+        that may write a moment in a time zone by name, which an earlier Drivine would write back at its offset alone,
+        its zone lost (drivine-cypher-spec#255): the module's `raiseFloor`, which makes a trigger on each update of the
+        graph's tables call the write level's function, `drivine_writes_1`, which the module's extension registers on
+        this connection and an earlier Drivine's doesn't, so that one's updates are refused and its reads, inserts and
+        deletes go on.
+
+        It runs before each such statement, as drivine4j's does, and no record is kept of a store raised: its statements
+        change nothing where the floor is there, and the floor and the write beside it are one, so whatever undoes the
+        floor, a rollback or a ROLLBACK TO a savepoint taken before it, undoes the write too, and no moment is held
+        with no floor. A record of stores raised was wrong wherever the file stopped holding what it counted.
+        """
+        from drivine.backend.store_statements import store_statements
+
+        statements = store_statements("sqlite", graph).raise_floor
+        if statements is None:
+            raise DrivineError(
+                "The shared module wrote no statements that raise a SQLite store's write floor: "
+                "drivine-cypher-compiler is older than the one this Drivine is built on (drivine-cypher-spec#255)."
+            )
+        for it in statements:
+            self.execute(it, {}).close()
+
     def execute(self, statement: str, parameters: Mapping[str, Any] | Sequence[Any]) -> Rows:
         """
         Runs the statement with its values bound (see `bindable`), and gives its rows to read. A failure inside a
@@ -316,7 +350,11 @@ class SqliteSession:
         sql, values = bindable(statement, parameters)
         cursor = self.connection.cursor()
         cursor.exec_trace = _one_statement(sql)
-        return Rows(self._guarded(lambda: cursor.execute(sql, values)))
+        try:
+            return Rows(self._guarded(lambda: cursor.execute(sql, values)))
+        except apsw.SQLError as error:
+            _refuse_below_floor(error)
+            raise
 
     def fetch(self, statement: str, found: Rows, count: int) -> list[dict[str, Any]]:
         """The next `count` rows at most."""
@@ -448,6 +486,33 @@ class SqliteSession:
                 "held.",
                 held * 1000,
             )
+
+
+def _refuse_below_floor(error: apsw.SQLError) -> None:
+    """
+    Refuses, naming why, an update SQLite turned away as the store's write floor is above the write level this Drivine
+    writes at: a later Drivine wrote a value this one would write back with part of it lost, and raised the floor to
+    a level whose function this one doesn't register, which the floor's trigger calls (drivine-cypher-spec#255). SQLite
+    raises no code of its own for it, so it is told by its message, the module's (its gate's `version` refusal) and a
+    level's digits, as the whole of SQLite's error, never among other words, as an error of a function may quote a value
+    that holds it (drivine-cypher-spec#1048); any other error is left as it is.
+    """
+    message = str(error)
+    if not message.startswith("no such function: ") or getattr(error, "extendedresult", None) != apsw.SQLITE_ERROR:
+        return
+    from drivine.backend.sql.sql_graph import DEFAULT_GRAPH
+    from drivine.backend.store_statements import store_statements
+
+    gate = store_statements("sqlite", DEFAULT_GRAPH).gate
+    refusal = gate.sqlite_floor_refusal if gate is not None else None
+    if gate is None or refusal is None or re.fullmatch(re.escape(refusal) + "[0-9]+", message) is None:
+        return
+    raise DrivineError(
+        "The SQLite store's write floor is above the write level this Drivine writes at "
+        f"({gate.declaration.get('writes')}): a later Drivine wrote a value this one would write back with part of it "
+        "lost, so the store refuses this one's updates, and its reads, inserts and deletes go on. Upgrade Drivine to "
+        "update it."
+    ) from error
 
 
 def _one_statement(statement: str) -> Callable[[apsw.Cursor, str, Any], bool]:

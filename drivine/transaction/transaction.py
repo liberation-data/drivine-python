@@ -10,6 +10,7 @@ from drivine.connection.connection_provider import ConnectionProvider
 from drivine.cursor.cursor import Cursor
 from drivine.cursor.cursor_specification import CursorSpecification
 from drivine.drivine_error import DrivineError
+from drivine.fail_code import failure_of
 from drivine.query.query_specification import QuerySpecification
 from drivine.transaction.transaction_rolled_back_error import TransactionRolledBackError
 from drivine.utils.short_id import short_id
@@ -136,9 +137,11 @@ class Transaction:
             try:
                 await it.connection.commit_transaction()
             except Exception as error:
-                # Not two-phase: those committed stay committed, and the rest are rolled back.
+                # Not two-phase: those committed stay committed, and the rest are rolled back. A failure Neo4j
+                # raises as it commits, a node deleted that still has relationships, says its code as a statement's.
                 await self._rollback(connections[index + 1 :])
-                raise DrivineError(f"Committing transaction {self.id} on {it.provider.name} failed: {error}") from error
+                message = f"Committing transaction {self.id} on {it.provider.name} failed: {error}"
+                raise DrivineError(message, failure=failure_of(error)) from error
 
     async def _rollback(self, connections: list[_QueuedConnection]) -> None:
         for it in connections:

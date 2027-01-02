@@ -22,7 +22,35 @@ await pm.execute(spec)                   # no results
 - A row of one column is its value, and a row of several is a list.
 - A failed statement raises `DrivineError`, which holds the specification, and the database's error as its cause. So
   does a connection that fails to open for it, or a transaction that fails to begin for it, such as SQLite's
-  `apsw.BusyError` at `BEGIN IMMEDIATE`; a failed commit's `DrivineError` gives the database's text too.
+  `apsw.BusyError` at `BEGIN IMMEDIATE`; a failed commit's `DrivineError` gives the database's text too, and says
+  which of Neo4j's failures it was, as a statement's does: on Neo4j a node deleted that still has relationships fails
+  as the transaction commits.
+- A statement that fails as Neo4j fails it says which failure it was, on every store, by three fields of its
+  `DrivineError`:
+
+  | Field | What it holds | Example: `RETURN 1 / 0` |
+  |---|---|---|
+  | `gql_status` | Neo4j's GQLSTATE for the failure | `"22012"` |
+  | `gql_causes` | the GQLSTATE of each cause beneath it, outermost first | `("22N28",)` |
+  | `neo4j_code` | Neo4j's error code | `"Neo.ClientError.Statement.ArithmeticError"` |
+
+  On Neo4j they are its driver's, and on Memgraph, which shares the driver: Memgraph gives no GQLSTATE, so there
+  `gql_status` is the driver's general `"50N42"` and `neo4j_code` Memgraph's own code. On Postgres, Oracle and SQLite
+  they are the code the compiled statement's failure carries, as Neo4j gives it for the same statement over the same
+  row, and the message is the compiler's words without the code. A few of the store's own errors map to Neo4j's too: a
+  division by zero, a uniqueness constraint broken, and a regular expression or a date's text the store can't read.
+
+  Where the store can't hold a value Neo4j gives, or the compiler can't work it out on it yet, `gql_status` is
+  `"DRIVINE_NOT_HELD"`, Drivine's own, and `neo4j_code` is None: it is no Neo4j error. Any other error holds None and
+  `()`, and so does every failure on FalkorDB, whose driver reports no code.
+
+  ```python
+  try:
+      await pm.query(QuerySpecification(cypher_statement("RETURN 1 / 0")))
+  except DrivineError as error:
+      if error.gql_status == "22012":
+          ...  # a division by zero, on any store
+  ```
 
 ### Cypher on Postgres, Oracle and SQLite
 

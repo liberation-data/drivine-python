@@ -71,6 +71,12 @@ class GraphStatement:
     calls none.
     """
 
+    raises_floor: bool = field(default=False, kw_only=True)
+    """
+    Whether it saves, on SQLite, a value that holds a moment in a time zone by name, so the connection raises the
+    store's write floor first (see QuerySpecification.raises_floor).
+    """
+
     def spec(self, more: Mapping[str, Any] | None = None) -> QuerySpecification[Any]:
         spec = QuerySpecification[Any](self.text).bind({**self.bindings, **(more or {})})
         # A backend's statement reads the store's own JSON, which is in the store layout.
@@ -78,4 +84,5 @@ class GraphStatement:
         spec.stored_functions = self.calls
         spec.full_text_catch_up = self.catch_up
         spec.casing_inline = self.casing_inline
+        spec.raises_floor = self.raises_floor
         return spec

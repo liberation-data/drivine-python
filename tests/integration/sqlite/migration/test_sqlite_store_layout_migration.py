@@ -283,3 +283,31 @@ async def test_bytes_0_8_0_saved_as_their_utf8_text_are_kept_a_text_by_the_migra
         assert (await gom.load(Upload, "Ada")) == Upload(name="Ada", photo=b"\x00\xff")
     finally:
         await registry.close()
+
+
+async def test_a_migration_that_writes_a_moment_in_a_zone_by_name_raises_the_stores_write_floor(path: str):
+    # The migration's transaction that rewrites a row holding one raises the floor first, as the module's plan says
+    # (drivine-cypher-spec#255), so an earlier Drivine is refused its updates of the migrated store.
+    sql(
+        path,
+        "UPDATE drivine_node SET props = json_set(props, '$.probe', '2024-03-15T10:30:00+01:00[Europe/Stockholm]') "
+        "WHERE json_extract(props, '$.name') = 'Ada'",
+    )
+    provider = SqliteConnectionProvider("floor", path)
+    try:
+        declarations = [*DECLARATIONS, Declaration("Person", "probe", "datetime")]
+        stopped = await StoreLayoutMigration(provider).migrate(declarations)
+        assert stopped["status"] == "collisions", stopped["message"]
+        [(event,)] = sql(path, "SELECT max(nid) FROM drivine_node WHERE labels LIKE '%\"Event\"%'")
+        sql(path, f"DELETE FROM drivine_node WHERE nid = {event}")
+        migrated = await StoreLayoutMigration(provider).migrate(declarations)
+    finally:
+        await provider.end()
+    assert migrated["status"] == "migrated", migrated["message"]
+    assert sql(path, "SELECT writes FROM drivine_floor") == [(1,)]
+    [(probe,)] = sql(
+        path, "SELECT json_extract(props, '$.probe.z') FROM drivine_node WHERE json_extract(props, '$.name') = 'Ada'"
+    )
+    assert probe == "Europe/Stockholm"
+    with pytest.raises(apsw.SQLError, match="no such function: drivine_writes_1"):
+        sql(path, "UPDATE drivine_node SET props = props")

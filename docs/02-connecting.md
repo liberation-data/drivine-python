@@ -398,6 +398,17 @@ database in memory or in a temporary file. There is no migration: make a new fil
   `recreate` or SchemaManager's `recreate_all` makes its FTS5 table.
 - `matches` takes a regular expression in Java's dialect, as on drivine4j, matched against the whole value: a
   `REGEXP`, the shared module's, reads it as Java does, and refuses what it can't read so, such as a look-behind.
+- **The write floor.** A moment in a time zone by name (`2020-06-01T12:00+02:00[Europe/Stockholm]`, as Cypher's
+  `datetime()` makes it or a row gives it back) is kept with its zone. An earlier Drivine would write one back at its
+  offset alone, its zone lost, so each statement or save that may write one raises the store's
+  write floor just before, in the same transaction ([drivine-cypher-spec#255](https://github.com/liberation-data/drivine-cypher-spec/issues/255)):
+  a table, `<graph>_floor`, and a trigger on each update of the node and relationship tables that calls a function of
+  the write level, `drivine_writes_1`, which this Drivine registers on each connection. From then on, a Drivine earlier
+  than this one, and a connection you open yourself, is refused each update of the graph's nodes and relationships
+  (`no such function: drivine_writes_1`); reads, inserts and deletes go on. A store a later Drivine raised the floor of
+  refuses this one's updates so, with a `DrivineError` that says to upgrade Drivine. A Python `datetime` with a
+  `ZoneInfo` is still written at its offset alone, and raises no floor. A store layout migration that rewrites a row
+  holding such a moment raises the floor too. Postgres and Oracle refuse a moment in a time zone by name.
 
 **What a transaction gives.** Each connection writes ahead to a log, enforces foreign keys and waits for a locked file
 for up to its busy timeout, 30 seconds by default.
@@ -418,7 +429,8 @@ for up to its busy timeout, 30 seconds by default.
 - Each statement Drivine writes applies whole or not at all.
 - A connection you open yourself, with `sqlite3.connect`, has none of this: no foreign keys, no write lock taken as a
   transaction begins, no warning, Python's wait of 5 seconds for a locked file rather than 30, and none of Drivine's
-  functions. It does write ahead to the log, as the file keeps that mode once Drivine has set it.
+  functions, so on a store whose write floor is raised (above) it may not update the graph's nodes or relationships.
+  It does write ahead to the log, as the file keeps that mode once Drivine has set it.
 
 Drivine reads `os.environ`, and doesn't load `.env` files itself: use python-dotenv, pydantic-settings, or your
 platform's way.

@@ -46,11 +46,14 @@ class PostgresWriteStatement(GraphStatement):
     def spec(self, more: Mapping[str, Any] | None = None) -> QuerySpecification[Any]:
         bound = {**self.bindings, **(more or {})}
         plan, patched_if = self.planned(bound)
-        return (
+        spec = (
             QuerySpecification[Any](self.text)
             .bind(PostgresWriteStatement.plan_bindings(plan, patched_if))
             .add_post_processors(_Reshaping(self.reshaped, bound))
         )
+        # A plan that writes a moment in a time zone by name raises a SQLite store's write floor first (#255).
+        spec.raises_floor = plan.raises_floor
+        return spec
 
 
 class _Reshaping:

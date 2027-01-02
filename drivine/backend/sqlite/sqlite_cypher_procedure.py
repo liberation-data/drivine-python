@@ -116,7 +116,7 @@ class _Procedure:
                 if isinstance(found, (int, float)) and _java_int(found) == 1:
                     self.run(step["body"])
             elif op == "raise":
-                raise DrivineError(str(step.get("message")))
+                raise DrivineError.failing(str(step.get("message")))
             elif op == "execute":
                 into = step.get("variable")
                 if into is not None:

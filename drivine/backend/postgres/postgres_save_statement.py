@@ -33,6 +33,7 @@ class PostgresSaveStatement(SaveStatement):
         expected_stamp: str | None,
         stamped_models: list[FragmentModel],
         handed: Mapping[str, tuple[int, Any]],
+        raises_floor: bool = False,
     ) -> PostgresSaveStatement:
         return PostgresSaveStatement(
             text,
@@ -43,6 +44,7 @@ class PostgresSaveStatement(SaveStatement):
             stamped_models,
             bindings["root"]["id"],
             handed,
+            raises_floor=raises_floor,
         )
 
     def spec(self, more: Mapping[str, Any] | None = None) -> QuerySpecification[Any]:
